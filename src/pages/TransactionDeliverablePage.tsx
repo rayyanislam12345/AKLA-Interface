@@ -196,8 +196,8 @@ export default function TransactionDeliverablePage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5 p-4 sm:p-6">
-      <Link to="/transactions" className="text-sm text-muted-foreground underline-offset-2 hover:underline">
-        ‹ Transactions
+      <Link to={row?.matter_id ? `/transactions/p/${row.matter_id}` : "/transactions"} className="text-sm text-muted-foreground underline-offset-2 hover:underline">
+        ‹ {row?.matter_id ? row.project || "Project" : "Overview"}
       </Link>
       <LoadState isLoading={rows.isLoading} error={rows.error} onRetry={() => rows.refetch()} what="this deliverable">
         {!row ? (

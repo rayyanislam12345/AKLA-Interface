@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight, History, Inbox, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { TransactionRowSheet } from "@/components/TransactionRowSheet";
 import { TimelineDialog } from "@/components/TransactionTimeline";
 import { NewTransactionRowDialog } from "@/components/NewTransactionRowDialog";
 import { IntakeHealthStrip } from "@/components/IntakeHealthStrip";
+import { TransactionsNav } from "@/components/DeliverableLine";
 import { useStaleAfterDays, useTransactionRows, useTrayCount, type TransactionRow } from "@/hooks/useTransactions";
 import { useArrivedTodayCount } from "@/hooks/useIntake";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ import {
   isStale,
   rowMatches,
   type RowGroup,
+  isGoneQuiet,
 } from "@/lib/transactions";
 
 type View = "project" | "person" | "today" | "stale";
@@ -128,6 +130,9 @@ export default function TransactionsPage() {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [timeline, setTimeline] = useState<TimelineTarget | null>(null);
   const [newOpen, setNewOpen] = useState(false);
+  // The Overview's boxes land here already filtered: ?with=boss, ?quiet=1.
+  const [params, setParams] = useSearchParams();
+  const only = params.get("with") === "boss" ? "boss" : params.get("quiet") ? "quiet" : "";
 
   const openCount = (rows ?? []).filter((r) => r.status !== "Closed").length;
 
@@ -136,11 +141,13 @@ export default function TransactionsPage() {
     return (rows ?? []).filter((r) => {
       if (!showClosed && r.status === "Closed") return false;
       if (!rowMatches(r, query)) return false;
+      if (only === "boss" && r.status !== "With Boss") return false;
+      if (only === "quiet" && !isGoneQuiet(r, now)) return false;
       if (view === "today") return isMovedToday(r, now);
       if (view === "stale") return isStale(r, staleAfter, now);
       return true;
     });
-  }, [rows, showClosed, query, view, staleAfter]);
+  }, [rows, showClosed, query, view, staleAfter, only]);
 
   const groups = useMemo(() => (view === "person" ? groupByPerson(visible) : groupByProject(visible)), [visible, view]);
 
@@ -176,8 +183,9 @@ export default function TransactionsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-2xl font-semibold">Transactions</h1>
+          <h1 className="text-2xl font-semibold">All deliverables</h1>
           <span className="text-sm text-muted-foreground">{openCount} open</span>
+          <TransactionsNav current="all" />
         </div>
         <div className="flex items-center gap-2">
           {arrivedToday > 0 && (
@@ -201,6 +209,14 @@ export default function TransactionsPage() {
       </div>
 
       <IntakeHealthStrip />
+      {only && (
+        <p className="text-sm">
+          Showing: <span className="font-medium">{only === "boss" ? "With Boss" : "Gone quiet (ours, no update for 30+ days)"}</span>{" "}
+          <button type="button" className="text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => setParams({})}>
+            show everything
+          </button>
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-1">

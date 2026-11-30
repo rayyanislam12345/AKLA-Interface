@@ -16,6 +16,9 @@ import {
   karachiDateKey,
   readTrayItem,
   groupByWeek,
+  summariseProjects,
+  isGoneQuiet,
+  lastUpdateWords,
   sourceMix,
   weekStartKey,
   splitDayDeliverable,
@@ -309,4 +312,17 @@ test('an agenda line reads as its day deliverable, the scope kept for the click'
   assert.deepEqual(splitDayDeliverable('Day deliverable: The Finalised RFP.'), { short: 'The Finalised RFP.', rest: '' });
   assert.deepEqual(splitDayDeliverable('Sent the draft to the client.'), { short: 'Sent the draft to the client.', rest: '' });
   assert.equal(sourceMark('whatsapp').words, 'by WhatsApp');
+});
+
+test('the Overview: projects newest first with their With Boss count, and what has gone quiet', () => {
+  const now = new Date('2026-11-30T08:00:00Z');
+  const r = (project, status, at, matter) => ({ client: 'C', project, deliverable: 'D', status, latest_update_at: at, created_at: '2026-10-01T00:00:00Z', matter_id: matter, team: [], currently_with: null, latest_update: null });
+  const rows = [r('M6', 'With Boss', '2026-11-30T06:00:00Z', 'm1'), r('M6', 'In Progress', '2026-10-10T06:00:00Z', 'm1'),
+    r('SKIM', 'With Client', '2026-10-01T06:00:00Z', 'm2'), r('Old', 'Closed', '2026-09-01T06:00:00Z', 'm3')];
+  const projects = summariseProjects(rows);
+  assert.deepEqual(projects.map((p) => [p.name, p.rows.length, p.withBoss]), [['M6', 2, 1], ['SKIM', 1, 0]]);
+  assert.equal(isGoneQuiet(rows[1], now), true);          // ours, idle 51 days
+  assert.equal(isGoneQuiet(rows[2], now), false);         // with the client: not ours to chase
+  assert.deepEqual(lastUpdateWords(rows[0], now), { text: 'today', quiet: false });
+  assert.equal(lastUpdateWords(rows[1], now).text, 'quiet 51 days');
 });

@@ -604,3 +604,55 @@ export function sourceMark(source: string | null | undefined): { mark: string; w
       return { mark: "typed", words: "typed in the Hub" };
   }
 }
+
+// ---- the Overview and the project page (redesign, 30 Nov 2026)
+
+/** Days without an update after which a deliverable held by the firm counts as gone quiet. */
+export const QUIET_DAYS = 30;
+/** A project with no update for this long is folded away on the Overview. */
+export const RECENT_PROJECT_DAYS = 14;
+
+/** Held by the firm itself: not with the client, the other side, on hold or closed. */
+export function isWithFirm(status: string | null | undefined): boolean {
+  return status === "In Progress" || status === "With Boss" || status === "Not Started" || status === "With Client And AKLA";
+}
+
+export function isGoneQuiet(row: Pick<TransactionRowLike, "status" | "latest_update_at" | "created_at">, now: Date = new Date()): boolean {
+  return isWithFirm(row.status) && idleDays(row, now) >= QUIET_DAYS;
+}
+
+export interface ProjectSummary<R> {
+  key: string;
+  /** The Hub project, when the rows have one. */
+  matterId: string | null;
+  name: string;
+  client: string;
+  rows: R[];
+  withBoss: number;
+  lastUpdateAt: string | null;
+}
+
+/** One entry per project, most recently updated first. Closed deliverables are left out. */
+export function summariseProjects<R extends TransactionRowLike & { matter_id?: string | null }>(rows: R[]): ProjectSummary<R>[] {
+  const byKey = new Map<string, ProjectSummary<R>>();
+  for (const r of rows) {
+    if (r.status === "Closed") continue;
+    const key = r.matter_id || `${r.client}|${r.project}`;
+    let hit = byKey.get(key);
+    if (!hit) {
+      hit = { key, matterId: r.matter_id ?? null, name: r.project || r.client || "No project", client: r.client || "", rows: [], withBoss: 0, lastUpdateAt: null };
+      byKey.set(key, hit);
+    }
+    hit.rows.push(r);
+    if (r.status === "With Boss") hit.withBoss += 1;
+    if (r.latest_update_at && (!hit.lastUpdateAt || r.latest_update_at > hit.lastUpdateAt)) hit.lastUpdateAt = r.latest_update_at;
+  }
+  return [...byKey.values()].sort((a, b) => (b.lastUpdateAt ?? "").localeCompare(a.lastUpdateAt ?? ""));
+}
+
+/** "today", "26 Nov", or "quiet 42 days" for a deliverable the firm holds that has gone quiet. */
+export function lastUpdateWords(row: Pick<TransactionRowLike, "status" | "latest_update_at" | "created_at">, now: Date = new Date()): { text: string; quiet: boolean } {
+  if (isGoneQuiet(row, now)) return { text: `quiet ${idleDays(row, now)} days`, quiet: true };
+  if (!row.latest_update_at) return { text: "no update yet", quiet: false };
+  return { text: isMovedToday(row, now) ? "today" : formatShortDate(row.latest_update_at), quiet: false };
+}
