@@ -41,6 +41,13 @@ line says which; otherwise answer UNSURE.
 - Rows like "Continuation of comments for Sr. No. 46 above" are follow-ups of other rows, not \
 documents of their own: match them only when the line plainly continues that follow-up.
 
+MEETINGS ARE NOT DELIVERABLES
+A meeting, call, discussion, session, attendance or review with a person is never a deliverable and \
+never a row of its own, even when the agenda lists it as a separate line: it goes on the timeline of \
+the document it is about ("Discussion with Ms. Kiran Fatima on the draft request for proposal" goes \
+on the RFP row). If it names no document, it goes with the document the line is otherwise about, or \
+is UNSURE. Never answer NEW for one.
+
 NEW ROWS (row: "NEW")
 - Only when no row is the same document AND the line names a specific document. Give new_row_name: \
 the document's own name as the firm writes deliverables, in Title Case, without words about the \
@@ -91,13 +98,22 @@ SCHEMA = {
 MAX_ROWS = 40
 LINE_CHARS = 220
 _MULTI = re.compile(r'\(\s*[b-d]\s*\)|\b[b-d]\)\s', re.I)
+# What a person does, not a document: never the name of a row (Rayyan, 30 Nov 2026).
+_ACTIVITY = re.compile(r'^\s*(the\s+)?(discussion|discussions|meeting|meetings|call|calls|session|sessions|attend(ing|ance)?|'
+                       r'follow[- ]?up|catch[- ]?up|sit[- ]?down|review of the email|conversation|briefing)\b', re.I)
 _VAGUE = re.compile(r'^\s*(the\s+)?(note|memo(randum)?|letter|document|draft|subject to\b.*|discussion\b.*|meeting\b.*|review\b.*)\s*\.?\s*$', re.I)
+
+
+def is_activity(name):
+    """A meeting, call or discussion rather than a document: it belongs on a document's row, never on its own."""
+    return bool(_ACTIVITY.match(str(name or '')))
 
 
 def needs_sorting(block):
     """A line the plain matcher should not settle alone: several documents in one, or a name that says nothing."""
     text = ' '.join(str(block.get(k) or '') for k in ('complete', 'day', 'scope'))
-    return bool(_MULTI.search(text)) or bool(_VAGUE.match(str(block.get('complete') or '')))
+    complete = str(block.get('complete') or '')
+    return bool(_MULTI.search(text)) or bool(_VAGUE.match(complete)) or is_activity(complete)
 
 
 def _clip(text, n=LINE_CHARS):
@@ -149,7 +165,8 @@ def sort_line(judge, line, rows, updates, allow_new=True):
                 'new_name': '', 'confidence': confidence, 'why': _clip(raw.get('why'), 300)}
         if key == 'NEW':
             name = _clip(raw.get('new_row_name'), 160).strip(' .')
-            if allow_new and name:
+            # a meeting is never a row, whatever the answer says: it stays for a person to place
+            if allow_new and name and not is_activity(name) and not is_activity(part['document']):
                 part['new_name'] = name
         if part['row'] is not None:
             # two parts on one row are one line on it

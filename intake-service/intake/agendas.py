@@ -219,7 +219,9 @@ def _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, su
             trayed += 1
         else:
             new_row = _new_row(entry, block, person, matcher)
-            if auto_create and entry is not None and t_score >= matcher.th['transaction_high'] and not db.offline:
+            # a meeting or a nameless "The Note" is never made a row without a person (Claude, above, places it)
+            if (auto_create and entry is not None and t_score >= matcher.th['transaction_high'] and not db.offline
+                    and not rowsort.needs_sorting({'complete': new_row['deliverable']})):
                 created = _create_row(db, rows, new_row, block, person, person_id, at, name)
                 record['row_id'], record['result'] = created['id'], 'created'
                 summary['created'] += 1

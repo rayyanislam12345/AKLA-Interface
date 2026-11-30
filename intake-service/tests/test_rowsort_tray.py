@@ -262,3 +262,24 @@ class RowTidySelfTargetTest(RowTidyTest):
         judge = FakeJudge({'rows': [{'row': 'R7', 'action': 'split', 'new_name': '', 'into': '', 'confidence': 'high', 'why': 'x',
                                      'parts': [{'target': 'R7', 'new_name': '', 'lines': [{'line': 'L1', 'text': 'Riba.'}]}]}]})
         self.assertFalse(self.rowtidy.plan_tidy(self.db, judge)[0]['approve'])
+
+
+class MeetingsAreNotRowsTest(unittest.TestCase):
+    def test_a_meeting_is_never_a_new_row_even_when_claude_says_so(self):
+        self.assertTrue(rowsort.is_activity('Discussion with Ms. Kiran Fatima'))
+        self.assertTrue(rowsort.is_activity('Attend meeting on RFP with Ahmed'))
+        self.assertFalse(rowsort.is_activity('Escrow Agreement'))
+        self.assertTrue(rowsort.needs_sorting({'complete': 'Discussion with Ms. Kiran Fatima'}))
+        parts = rowsort.sort_line(FakeJudge({'parts': [part('Discussion on the RFP.', 'NEW', new='Discussion with Ms. Kiran Fatima')]}),
+                                  {}, ROWS, {})
+        self.assertEqual((parts[0]['row'], parts[0]['new_name']), (None, ''))
+
+    def test_without_claude_an_agenda_meeting_line_goes_to_a_person_not_a_new_row(self):
+        db = hub(auto_create_rows=True)
+        tmp = tempfile.mkdtemp()
+        write_docx(os.path.join(tmp, 'Daily Agenda - Test Person [October 30, 2026].docx'),
+                   HEAD + block('ADB – M6', 'Discussion with Ms. Kiran Fatima.', scope='Discussion on the draft RFP.') + TAIL)
+        summary = run_agendas(db, folder=tmp, ai=False)
+        self.assertEqual(summary['created'], 0)
+        self.assertEqual([r['deliverable'] for r in db.rows('transaction_rows') if r['deliverable'].startswith('Discussion')], [])
+        self.assertEqual(len(db.rows('intake_tray')), 1)
