@@ -305,7 +305,7 @@ def _row_item(run, item):
                                detail={'from': _who(person), 'via': source, 'by': HELPER,
                                        **({'file': payload.get('file')} if not email else {'subject': payload.get('subject')})})
         run.summary['lines_added'] += 1
-    what = f"{_who(person) or 'An'}'s {'email' if email else 'agenda line'}"
+    what = f"{_who(person) or 'An'}'s {('WhatsApp update' if source == 'whatsapp' else 'email') if email else 'agenda line'}"
     _answered(run, item, source, f"Needs a look: {what} put on {', '.join(placed)}",
               {'rows': [p['row']['id'] if p['row'] else None for p in parts], 'group_id': group},
               group, matter_id=payload.get('matter_id') or (rows[0].get('matter_id') if rows else None),
@@ -478,7 +478,8 @@ def _answered(run, item, source, summary, resolution, group, matter_id=None, why
 def _set_aside(run, item, why, source=None, summary=None):
     payload = item.get('payload') or {}
     source = source or ('email' if item['kind'] == 'message_unsure' else 'agenda')
-    summary = summary or f"Needs a look: {_who(payload.get('person')) or 'an'} email set aside ({_clip(payload.get('subject') or payload.get('scope'), 80)})"
+    what = 'WhatsApp update' if payload.get('via') == 'whatsapp' else 'email'
+    summary = summary or f"Needs a look: {_who(payload.get('person')) or 'an'} {what} set aside ({_clip(payload.get('subject') or payload.get('scope'), 80)})"
     run.summary['set_aside'] += 1
     run.summary['answers'].append({'kind': item['kind'], 'said': summary[:200]})
     log('  set aside %s: %s (%s)', item['kind'], summary, why)
