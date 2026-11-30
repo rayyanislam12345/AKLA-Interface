@@ -5,8 +5,9 @@
 What it answers (only on a "high" answer; anything else is left for a person, with its reasoning noted):
   agenda_line_unsure / agenda_line_no_row   the line is split into its documents (intake/rowsort.py), each put
                                             on its row, or on a new row when ai rows may be created
-  message_unsure                            the email's line goes on its row, or the question is set aside when
-                                            the email says nothing about the work
+  message_unsure                            the email's line goes on its row, on a new row when it names a document
+                                            no row has (never a meeting), or the question is set aside when the
+                                            email says nothing about the work
   document_unsure                           the file is the next version of a document already on the project,
                                             or a new document there
   document_no_project                       the file belongs to a project, or is not project work at all
@@ -190,7 +191,7 @@ def _row_item(run, item):
             'deliverable': payload.get('deliverable'), 'day_deliverable': payload.get('day_deliverable'),
             'scope': payload.get('scope'), 'subject': payload.get('subject'), 'ask': payload.get('ask'),
             'status': payload.get('status')}
-    parts = rowsort.sort_line(run.judge, line, rows, run.updates(rows), allow_new=run.auto_create and not email)
+    parts = rowsort.sort_line(run.judge, line, rows, run.updates(rows), allow_new=run.auto_create)
     if parts is None:
         return _skip(run, item, None)     # Claude could not be asked: try again next run, nothing noted
     if not parts:
@@ -214,7 +215,8 @@ def _row_item(run, item):
     for part in parts:
         row = part['row']
         if row is None:
-            row = _new_row(run, rows, entry, part['new_name'], person, person_id, at, ref, group)
+            # an email's sender may be the client: they are not put on the new row's team
+            row = _new_row(run, rows, entry, part['new_name'], '' if email else person, person_id, at, ref, group, source)
             run.summary['rows_created'] += 1
             placed.append(f"new row {part['new_name']}")
         else:
@@ -236,7 +238,7 @@ def _who(person):
     return text.split('@')[0].replace('.', ' ').title() if '@' in text else text
 
 
-def _new_row(run, rows, entry, name, person, person_id, at, ref, group):
+def _new_row(run, rows, entry, name, person, person_id, at, ref, group, source='agenda'):
     from .agendas import _new_row as draft
     base = draft(entry, {'complete': name, 'day': ''}, person, run.matcher) if entry else {
         'client': rows[0].get('client'), 'project': rows[0].get('project'), 'team': [person] if person else [],
@@ -247,13 +249,13 @@ def _new_row(run, rows, entry, name, person, person_id, at, ref, group):
     created = run.db.insert('transaction_rows', {
         'sort_order': sort_order, 'client': new_row['client'], 'project': new_row['project'],
         'deliverable': name, 'team': new_row.get('team') or [], 'currently_with': person or None,
-        'status': 'In Progress', 'matter_id': new_row.get('matter_id'), 'updated_source': 'agenda',
+        'status': 'In Progress', 'matter_id': new_row.get('matter_id'), 'updated_source': source,
         'updated_by': person_id})[0]
     created = dict(created, archived_at=None)
     run.rows.append(created)
     rows.append(created)
-    actions.record(run.db, 'row_created', 'agenda', f'{name} · new row', source_ref=ref,
-                   detail={'from': person, 'via': 'agenda', 'by': HELPER, 'client': new_row['client'],
+    actions.record(run.db, 'row_created', source, f'{name} · new row', source_ref=ref,
+                   detail={'from': person, 'via': source, 'by': HELPER, 'client': new_row['client'],
                            'project': new_row['project']},
                    group_id=group, matter_id=new_row.get('matter_id'), row_id=created['id'])
     return created

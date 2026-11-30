@@ -283,3 +283,17 @@ class MeetingsAreNotRowsTest(unittest.TestCase):
         self.assertEqual(summary['created'], 0)
         self.assertEqual([r['deliverable'] for r in db.rows('transaction_rows') if r['deliverable'].startswith('Discussion')], [])
         self.assertEqual(len(db.rows('intake_tray')), 1)
+
+
+class EmailNewRowTest(unittest.TestCase):
+    def test_an_email_naming_a_document_no_row_has_starts_a_row_without_the_sender_on_its_team(self):
+        email = {'person': 'gc@client.example', 'subject': 'Escrow draft', 'ask': 'The client asks for the escrow draft by Friday.',
+                 'via': 'email', 'matter_id': 'm-1', 'date': '2026-11-30T05:10:39+00:00', 'message_key': '<k@x>', 'transaction': 'ADB – M6'}
+        db = tray_db(('message_unsure', email, {}))
+        summary = tray_helper.run_tray(db, judge=FakeJudge({'parts': [part('Escrow draft asked for.', 'NEW', new='Escrow Agreement')]}))
+        self.assertEqual((summary['answered'], summary['rows_created']), (1, 1))
+        new = db.rows('transaction_rows', deliverable='Escrow Agreement')[0]
+        self.assertEqual((new['team'], new['currently_with'], new['updated_source']), ([], None, 'email'))
+        made = db.rows('intake_actions', kind='row_created')[0]
+        self.assertEqual(made['source'], 'email')
+        self.assertEqual(db.rows('transaction_updates', row_id=new['id'])[0]['body'], 'The client asks for the escrow draft by Friday.')
