@@ -1,0 +1,14 @@
+{
+  "name": "akla-sharepoint-whatsapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A WhatsApp number that finds a file in the firm's SharePoint Data Room and sends it; its own WhatsApp link, separate from the Filer and the email bridge",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@wppconnect-team/wppconnect": "^2.3.5"
+  }
+}

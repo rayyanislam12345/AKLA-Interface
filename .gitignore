@@ -92,3 +92,8 @@ USAMA DATA/
 
 # Project plans name the firm's clients: kept on this Mac, never committed.
 intake-service/plans/
+
+# WhatsApp file finder: its WhatsApp session, people list and request record live on the server only
+sharepoint-whatsapp/.wppconnect_auth/
+sharepoint-whatsapp/state/
+sharepoint-whatsapp/node_modules/

@@ -1,0 +1,51 @@
+# WhatsApp file finder
+
+A WhatsApp number that firm members message to get a file from the SharePoint Data Room. They describe the file in plain words. The number runs the same search as the Hub's **Search SharePoint** page, replies with what it found and why, and sends the files themselves as WhatsApp documents.
+
+It is kept apart from the firm's other WhatsApp links on the server (the Filer's readers and the email watch's bridge). It has its own folder (`/opt/sharepoint-whatsapp`), its own WhatsApp session, its own port (127.0.0.1:3792) and its own systemd unit (`sharepoint-whatsapp`). It shares only the chat service's search code (`../chat-service/sharepointGraph.js` and `sharepointSearch.js`) and reads the SharePoint app's keys and the AI key from the files those services already use. It reads SharePoint and writes nothing there.
+
+## What a person sees
+
+- **Someone on the list** writes "our comments on the KPT direct agreement". The number replies "Looking through the Data Room…", then sends the list of files found, each with its folder and a line on why it fits. The strong matches (up to three) follow as documents.
+- **Picking from the list:** "2", "send 1 and 3" or "all" sends those files from their last list, five at most per message. The list is remembered for two hours.
+- **Files that cannot go as documents:** a file over 20 MB, or one that fails to download, is sent as its SharePoint link instead.
+- **Messages it handles specially:** "hi" or "help" gets the instructions. "Thanks" and "ok" get no reply. A voice note or picture gets "type the file you are looking for".
+- **Anyone not on the list** gets no reply at all, so a stranger learns nothing.
+
+## Who may ask
+
+Owners are set on the server in `/opt/sharepoint-whatsapp/.env` as `OWNER_NUMBERS=03001234567,03007654321`. They manage everyone else by messaging the number:
+
+- `add 0300 1234567 Areen Khan`
+- `remove 0300 1234567`
+- `list`: who is on the list, and who messaged without being on it
+
+The list is kept in `state/people.json`.
+
+## Limits
+
+These are set in `bot.js`, `LIMITS`:
+
+- 30 requests per person per day.
+- One search at a time per person, and two at once across everyone.
+- A message older than ten minutes is not answered, so a restart does not reply to a backlog.
+
+## Record
+
+Every request, every file sent and every list change is one line in `state/requests.jsonl`: who asked, what they asked, what was found, what was sent, what went as a link and what failed.
+
+## Deploying and linking
+
+1. `./deploy.sh` installs or updates the service. A first install does not start it; `START=1 ./deploy.sh` starts it and turns it on at boot.
+2. Put the owners' numbers in `/opt/sharepoint-whatsapp/.env`.
+3. Start the service. Open the QR, then scan it from the bot phone: WhatsApp → Settings → Linked devices → Link a device. The QR can be opened two ways:
+   - Copy `state/qr.png` from the server.
+   - Run `ssh -L 3792:127.0.0.1:3792 …` and open http://127.0.0.1:3792/qr.png.
+4. To link with a typed code instead of a QR, set `BOT_PHONE=` to the bot's own number. The code then appears in the log (`journalctl -u sharepoint-whatsapp`) and in `/health`.
+5. `curl http://127.0.0.1:3792/health` shows `"state":"ready"` and the linked number once it is in.
+
+The link is a WhatsApp Web session, as the Filer's are, not WhatsApp's official business service. Use a SIM kept for this alone: a linked number that behaves like a bot can be blocked by WhatsApp, and a personal number would mix the bot's replies into that person's chats.
+
+## Tests
+
+`npm run test:ai` from the project root runs `tests/bot.test.js` (no phone, no SharePoint, no AI).

@@ -1,0 +1,24 @@
+[Unit]
+Description=AKLA SharePoint file finder on WhatsApp (its own WhatsApp link, 127.0.0.1:3792; separate from the Filer and the email bridge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opc
+WorkingDirectory=/opt/sharepoint-whatsapp
+EnvironmentFile=-/opt/sharepoint-whatsapp/.env
+ExecStart=/usr/bin/node /opt/sharepoint-whatsapp/server.js
+Restart=always
+RestartSec=15
+# The server is small and shared with the Filer, the chat service and case
+# law: this service gives way to them, and its browser cannot grow past the
+# limit below (it is restarted instead of squeezing the others).
+Nice=10
+CPUWeight=20
+MemoryMax=1200M
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

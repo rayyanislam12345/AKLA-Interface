@@ -210,7 +210,16 @@ export function createSharePoint({ env, fetchImpl = fetch, log = () => {}, wait 
         body: body ? JSON.stringify(body) : undefined,
         signal: withTimeout(signal),
       });
-      if (resp.ok) return raw ? new Uint8Array(await resp.arrayBuffer()) : resp.json().catch(() => ({}));
+      if (resp.ok && raw) {
+        // A search hit does not always say how big the file is (scans often
+        // do not); the download itself does, before any of it is read.
+        if (Number(resp.headers?.get?.("content-length")) > MAX_DOWNLOAD_BYTES) {
+          await resp.body?.cancel?.().catch(() => {});
+          throw new SharePointError("The file is too large to open here.", { status: 413, code: "too_large" });
+        }
+        return new Uint8Array(await resp.arrayBuffer());
+      }
+      if (resp.ok) return resp.json().catch(() => ({}));
       if ([429, 503, 504].includes(resp.status) && attempt < 3) {
         await wait(Math.min(Number(resp.headers.get("Retry-After")) || 2 ** attempt, 8) * 1000);
         continue;

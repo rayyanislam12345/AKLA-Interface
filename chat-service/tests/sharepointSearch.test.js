@@ -34,6 +34,7 @@ function fakeGraph(search) {
     if (url.includes('/drives/other/root:/')) return json({ error: { message: 'itemNotFound' } }, 404);
     if (url.includes('/drives/drive1/root:/')) return json({ id: 'room', webUrl: ROOM_URL.replace(/ /g, '%20') });
     if (url.endsWith('/search/query')) return search(body.requests[0]);
+    if (url.endsWith('/items/huge/content')) return new Response(new Uint8Array([1]), { headers: { 'content-length': String(60 * 1024 * 1024) } });
     if (url.endsWith('/content')) return new Response(new Uint8Array([1, 2, 3]));
     return json({ error: { message: `unexpected ${url}` } }, 500);
   };
@@ -145,6 +146,8 @@ test('a busy SharePoint is asked again; an oversized file is not downloaded', as
   assert.deepEqual(waits, [1000, 1000]);
   await assert.rejects(sp.download({ driveId: 'drive1', id: 'big', size: 50 * 1024 * 1024 }), (err) => err.code === 'too_large');
   assert.ok(!calls.some((c) => c.url.endsWith('/content')));
+  // A scan's search hit carries no size: the download's own length is checked before it is read.
+  await assert.rejects(sp.download({ driveId: 'drive1', id: 'huge', size: null }), (err) => err.code === 'too_large');
   assert.deepEqual([...(await sp.download({ driveId: 'drive1', id: 'A1', size: 10 }))], [1, 2, 3]);
 });
 
