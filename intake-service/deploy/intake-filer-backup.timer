@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly copy of the WhatsApp Filer's record into the Hub's database
+
+[Timer]
+OnCalendar=*-*-* 21:15:00
+Unit=intake@filer-backup.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

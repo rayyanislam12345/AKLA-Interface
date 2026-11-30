@@ -64,6 +64,10 @@ def main(argv=None):
     what.add_argument('--apply', metavar='FILE', help='carry out the entries FILE marks "approve": true')
     p.add_argument('--project', help='with --plan: only the projects whose client or name contains this')
 
+    p = sub.add_parser('filer-backup', help="copy the WhatsApp Filer's record into the Hub's database (new and changed rows)")
+    p.add_argument('--filer-db', help="the Filer's filed.sqlite")
+    p.add_argument('--dry-run', action='store_true')
+
     p = sub.add_parser('watch', help='the hourly check that every part is still running; problems show on the Transactions page')
     p.add_argument('--dry-run', action='store_true', help='say what it finds; record nothing')
 
@@ -125,6 +129,9 @@ def main(argv=None):
                          until=until, backfill=args.backfill)
         elif args.command == 'rows':
             _rows(db, args)
+        elif args.command == 'filer-backup':
+            from .filerbackup import run_backup
+            run_backup(db, path=args.filer_db, dry_run=db.dry_run)
         elif args.command == 'watch':
             from .watch import run_watch
             run_watch(db, dry_run=db.dry_run)
