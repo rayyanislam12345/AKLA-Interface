@@ -107,6 +107,16 @@ def _walk(client, path):
         return items, page.get('@odata.deltaLink')
 
 
+def read_window(client, mailbox, folder, since, until=None):
+    """Every message received in [since, until): a plain listing, not the delta feed. For a backfill
+    (30 Nov 2026): the delta feed's first round left out most older mail (0 of 473 in one inbox)."""
+    window = f'receivedDateTime ge {stamp(since)}' + (f' and receivedDateTime lt {stamp(until)}' if until else '')
+    path = (f'{_user(mailbox)}/mailFolders/{folder}/messages?$select={DELTA_SELECT}&$top={PAGE}'
+            f"&$filter={urllib.parse.quote(window, safe=':')}")
+    items, _ = _walk(client, path)
+    return items
+
+
 def read_first(client, mailbox, folder, since):
     """The first round for a folder. Should Graph refuse the date filter, the whole
     folder is walked for ids instead; the caller drops everything older than `since`."""

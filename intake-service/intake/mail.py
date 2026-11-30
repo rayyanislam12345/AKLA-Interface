@@ -247,6 +247,9 @@ def _read_folder(run, graph, box, folder, since):
     link = (state or {}).get('delta_link')
 
     items = new_link = None
+    if run.backfill:
+        # a fixed window, listed in full; the folder's saved place is neither read nor written
+        items, link = mb.read_window(graph, box, folder, since, run.until), None
     if link:
         try:
             items, new_link = mb.read_delta(graph, link)

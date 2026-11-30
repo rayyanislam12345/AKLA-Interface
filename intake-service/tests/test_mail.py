@@ -66,7 +66,7 @@ class FakeGraph:
             mailbox, folder, start = path[len('https://graph.test/'):].split('/')
             self._check(mailbox)
             return self._page(mailbox, folder, int(start))
-        if '/messages/delta' in path:
+        if '/messages/delta' in path or '/messages?' in path:        # the delta feed, or a plain listing (a backfill)
             mailbox = path.split('/users/')[1].split('/')[0]
             folder = path.split('/mailFolders/')[1].split('/')[0]
             self._check(mailbox)
@@ -277,6 +277,8 @@ class CursorTest(unittest.TestCase):
                          until=datetime(2026, 11, 25, tzinfo=timezone.utc), backfill=True)
         self.assertEqual((summary['seen'], summary['acted'], summary['cursors_saved']), (1, 1, 0))
         self.assertEqual(link(db, A, 'inbox'), before)
+        listed = [p for _, p in graph.calls if '/messages?' in p]
+        self.assertTrue(listed and all('/delta' not in p and 'receivedDateTime%20lt' in p for p in listed))
 
 
 class MailboxesTest(unittest.TestCase):
