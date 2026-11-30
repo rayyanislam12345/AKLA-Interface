@@ -93,7 +93,10 @@ function RowLine({ row, open, staleAfter, showProject, onToggle, onOpen, onTimel
               .join("  ·  ")}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" className="h-7" onClick={onOpen}>
+            <Button size="sm" variant="outline" className="h-7" asChild>
+              <Link to={`/transactions/d/${row.id}`}>Open</Link>
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" onClick={onOpen}>
               Update
             </Button>
             <Button size="sm" variant="ghost" className="h-7" onClick={onTimeline}>

@@ -504,3 +504,103 @@ export function mergeSameLines<U extends { at: string; author: string | null; bo
   }
   return out;
 }
+
+// ---- the deliverable page: a timeline that stays readable at 150+ updates (audit, 30 Nov 2026)
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The Monday of the week a Karachi date key ("2026-11-30") falls in, as a date key. */
+export function weekStartKey(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  const back = (day.getUTCDay() + 6) % 7; // Monday = 0
+  day.setUTCDate(day.getUTCDate() - back);
+  return day.toISOString().slice(0, 10);
+}
+
+/** "23 to 29 Nov", or "30 Nov to 6 Dec" across a month end. */
+export function weekLabel(startKey: string): string {
+  const [y, m, d] = startKey.split("-").map(Number);
+  const start = new Date(Date.UTC(y, m - 1, d));
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  const sameMonth = start.getUTCMonth() === end.getUTCMonth();
+  const left = sameMonth ? `${start.getUTCDate()}` : `${start.getUTCDate()} ${MONTHS[start.getUTCMonth()]}`;
+  return `${left} to ${end.getUTCDate()} ${MONTHS[end.getUTCMonth()]}`;
+}
+
+const SOURCE_WORDS: Record<string, [string, string]> = {
+  email: ["email", "emails"],
+  agenda: ["from an agenda", "from agendas"],
+  whatsapp: ["WhatsApp", "WhatsApp"],
+  hub: ["typed", "typed"],
+  excel: ["from the sheet", "from the sheet"],
+};
+
+/** "58 emails, 3 from agendas, 1 WhatsApp": what a folded week holds, largest first. */
+export function sourceMix(updates: { source: string }[]): string {
+  const counts = new Map<string, number>();
+  for (const u of updates) counts.set(u.source, (counts.get(u.source) ?? 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, n]) => `${n} ${(SOURCE_WORDS[source] ?? [source, source])[n === 1 ? 0 : 1]}`)
+    .join(", ");
+}
+
+export interface WeekGroup<U> {
+  key: string;
+  label: string;
+  updates: U[];
+  days: DayGroup<U>[];
+}
+
+/**
+ * A row's updates as weeks, newest first, each week's days inside it. Lines brought over from
+ * the old Excel ("load") are returned apart, so the page can fold them into one line at the bottom.
+ */
+export function groupByWeek<U extends { at: string; source: string }>(updates: U[]): { weeks: WeekGroup<U>[]; oldSheet: U[] } {
+  const live = updates.filter((u) => u.source !== "load");
+  const byWeek = new Map<string, U[]>();
+  for (const u of live) {
+    const key = weekStartKey(karachiDateKey(u.at));
+    const hit = byWeek.get(key);
+    if (hit) hit.push(u);
+    else byWeek.set(key, [u]);
+  }
+  const weeks = [...byWeek.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([key, list]) => ({ key, label: weekLabel(key), updates: list, days: groupByDay(list) }));
+  return { weeks, oldSheet: updates.filter((u) => u.source === "load") };
+}
+
+const DAY_DELIVERABLE = / ?Day deliverable: ?/i;
+
+/**
+ * An agenda line at rest: its "Day deliverable" when it has one (the short, new part), with the long
+ * scope sentence kept for the click. A line that is only "Day deliverable: X" reads as X.
+ */
+export function splitDayDeliverable(body: string | null | undefined): { short: string; rest: string } {
+  const text = (body ?? "").trim();
+  const at = text.search(DAY_DELIVERABLE);
+  if (at === -1) return { short: text, rest: "" };
+  const day = text.slice(at).replace(DAY_DELIVERABLE, "").trim();
+  const scope = text.slice(0, at).trim();
+  return day ? { short: day, rest: scope } : { short: scope, rest: "" };
+}
+
+/** The small mark beside a timeline line, and the words behind it. */
+export function sourceMark(source: string | null | undefined): { mark: string; words: string } {
+  switch (source) {
+    case "email":
+      return { mark: "email", words: "by email" };
+    case "whatsapp":
+      return { mark: "WhatsApp", words: "by WhatsApp" };
+    case "agenda":
+      return { mark: "agenda", words: "from a daily agenda" };
+    case "excel":
+    case "load":
+      return { mark: "sheet", words: "from the old sheet" };
+    default:
+      return { mark: "typed", words: "typed in the Hub" };
+  }
+}

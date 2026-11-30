@@ -15,6 +15,11 @@ import {
   isStale,
   karachiDateKey,
   readTrayItem,
+  groupByWeek,
+  sourceMix,
+  weekStartKey,
+  splitDayDeliverable,
+  sourceMark,
   rowMatches,
 } from '../src/lib/transactions.ts';
 
@@ -284,4 +289,24 @@ test("a question Claude left to a person says why, from the helper or from the a
   assert.equal(sorted.claudeNote, 'The note is not named.');
   assert.equal(sorted.claudeLookedAt, '');
   assert.equal(readTrayItem({ payload: { person: 'X' } }).claudeNote, '');
+});
+
+test('a deliverable timeline folds into weeks, with the old sheet apart and a week said in counts', () => {
+  const u = (at, source) => ({ at, source, body: 'x', author: null });
+  const { weeks, oldSheet } = groupByWeek([
+    u('2026-11-30T06:00:00Z', 'email'), u('2026-11-27T06:00:00Z', 'email'), u('2026-11-23T06:00:00Z', 'agenda'),
+    u('2026-11-25T06:00:00Z', 'email'), u('2026-11-22T19:30:00Z', 'whatsapp'), u('2026-10-07T06:00:00Z', 'load'),
+  ]);
+  assert.deepEqual(weeks.map((w) => [w.key, w.label, w.updates.length]), [['2026-11-30', '30 Nov to 6 Dec', 1], ['2026-11-23', '23 to 29 Nov', 4]]);
+  assert.equal(oldSheet.length, 1);
+  assert.equal(sourceMix(weeks[1].updates), '2 emails, 1 from an agenda, 1 WhatsApp');
+  assert.equal(weekStartKey('2026-11-29'), '2026-11-23');
+});
+
+test('an agenda line reads as its day deliverable, the scope kept for the click', () => {
+  assert.deepEqual(splitDayDeliverable('(a) Discussion with ADB team on the RFP. Day deliverable: Make amendments to the draft.'),
+    { short: 'Make amendments to the draft.', rest: '(a) Discussion with ADB team on the RFP.' });
+  assert.deepEqual(splitDayDeliverable('Day deliverable: The Finalised RFP.'), { short: 'The Finalised RFP.', rest: '' });
+  assert.deepEqual(splitDayDeliverable('Sent the draft to the client.'), { short: 'Sent the draft to the client.', rest: '' });
+  assert.equal(sourceMark('whatsapp').words, 'by WhatsApp');
 });

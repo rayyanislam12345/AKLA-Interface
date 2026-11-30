@@ -33,7 +33,8 @@ export function IntakeHealthStrip() {
     queryKey: ["intake-health"],
     queryFn: async () => {
       // intake_health is newer than the generated types
-      const { data, error } = await (supabase as unknown as { from: (t: string) => any })
+      type Loose = { from: (t: string) => { select: (c: string) => { order: (c: string, o: { ascending: boolean }) => { limit: (n: number) => Promise<{ data: unknown[] | null; error: unknown }> } } } };
+      const { data, error } = await (supabase as unknown as Loose)
         .from("intake_health")
         .select("checked_at, ok, problems")
         .order("checked_at", { ascending: false })
