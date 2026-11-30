@@ -191,6 +191,11 @@ function TrayCard({ item, rowsById, projectsById, busy, onAdd, onAccept, onPick,
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        {v.claudeNote && (
+          <p className="text-xs text-muted-foreground">
+            Claude looked{v.claudeLookedAt ? ` on ${formatDayMonth(v.claudeLookedAt)}` : ""} and left this to you: {v.claudeNote}
+          </p>
+        )}
         {kind === "agenda_line_unsure" && <ProbablyRow row={guessed} />}
         {(kind === "agenda_line_no_row" || kind === "agenda_line_unsure") && (
           <>

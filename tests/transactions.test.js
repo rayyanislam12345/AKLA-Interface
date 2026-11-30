@@ -275,3 +275,13 @@ test('an agenda line says whether its transaction was known, so an accepted one 
   // Without a kind, a payload's `name` is still read as the person, as before.
   assert.equal(readTrayItem({ payload: { name: 'Usama' } }).person, 'Usama');
 });
+
+test("a question Claude left to a person says why, from the helper or from the agenda sorting", () => {
+  const helper = readTrayItem({ payload: { helper: { looked_at: '2026-11-30T06:00:00Z', why: 'Two RFP rows; the line does not say which section.' } } });
+  assert.equal(helper.claudeNote, 'Two RFP rows; the line does not say which section.');
+  assert.equal(helper.claudeLookedAt, '2026-11-30T06:00:00Z');
+  const sorted = readTrayItem({ payload: { ai: { why: 'The note is not named.', confidence: 'low' } } });
+  assert.equal(sorted.claudeNote, 'The note is not named.');
+  assert.equal(sorted.claudeLookedAt, '');
+  assert.equal(readTrayItem({ payload: { person: 'X' } }).claudeNote, '');
+});

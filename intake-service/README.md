@@ -44,17 +44,43 @@ The contracts between the parts are in `docs/phase-2-3-contracts.md`.
 ```
 cd intake-service
 python3 -m intake load-sheet "<path to the xlsx>" [--dry-run]
-python3 -m intake agendas --dir "<folder>" | --sharepoint  [--since 2026-10-20] [--dry-run] [--sheet <xlsx>]
+python3 -m intake agendas --dir "<folder>" | --sharepoint  [--since 2026-10-20] [--dry-run] [--sheet <xlsx>] [--ai | --no-ai]
 python3 -m intake sheet-sync [--path <local xlsx>] [--dry-run --out <xlsx>]
 python3 -m intake documents [--filer-db <filed.sqlite>] [--limit 25] [--backfill] [--dry-run]
 python3 -m intake projects --seed-names | --plan <file.json> | --apply <file.json>  [--dry-run]
 python3 -m intake mail [--mailbox a@akla.com.pk] [--since 2026-11-20] [--dry-run]
 python3 -m intake mail --dir <folder of message .json> [--rules-only] [--write]
+python3 -m intake tray [--limit 40] [--force] [--dry-run]
+python3 -m intake rows --plan plans/rows-tidy.json [--project M6] | --apply plans/rows-tidy.json
 python3 -m intake status
 ```
 
 `--dry-run` prints every write it would make and makes none. `agendas --sheet`
 takes the rows from a workbook instead of the Hub, so a dry run works with no keys.
+
+## Claude sorting the rows (30 Nov 2026)
+
+One judge (`intake/judge.py`: `ai_model`, Claude Opus 5.5 by default, counted against the
+same caps as the mail reader) is used in three places, all with the same rule: only a
+"high" answer is acted on; anything else goes to a person with Claude's reasoning attached.
+
+- **Agendas** (`ai_sort_rows`, or `agendas --ai`): a line the matcher is unsure of, a line
+  that lists several documents ("(a) … (b) …"), or one whose deliverable says nothing ("The
+  Note") is read by Claude against the project's rows (`intake/rowsort.py`). It is split into
+  one part per document; each part goes on its row, on a new row with the document's proper
+  name (only while `auto_create_rows` is on), or to Needs a look.
+- **Needs a look** (`tray_helper_enabled`; `intake/tray_helper.py`; hourly timer
+  `intake-tray.timer`): agenda lines, emails and document questions are answered where
+  Claude is sure; the rest are left with a note ("Claude looked … and left this to you: …")
+  and not looked at again for a week. Every answer is a `tray_answered` entry on the Arrived
+  page, in one group with what it added: its Undo takes all of that back and puts the
+  question back, and the helper never answers that question again.
+- **Rows already made** (`rows --plan` then `rows --apply`, by hand only): the rows the
+  intake created, and any row naming several documents or none, are proposed for keep /
+  rename / merge / split. The plan is a JSON file (in `plans/`, out of git) with `approve`
+  set only on Claude's sure answers; edit it, then apply. Nothing is deleted: a merged or
+  split row is archived with its own lines, and its lines are copied onto the rows they
+  belong on.
 
 ## On the Mac: the one-time load and a dry run
 
@@ -175,11 +201,15 @@ terms, and newsletters and automated mail, are dropped the same way before Claud
 | `mail_notes` | true | keep a thread's gist as a project note |
 | `claude_daily_calls` / `claude_monthly_usd` | 300 / 25 | the most the mail reader may read and spend |
 | `sheet_sync` | true | the nightly Excel rewrite and read-back |
+| `ai_sort_rows` | false | the agendas let Claude split and place the lines the matcher is unsure of |
+| `tray_helper_enabled` | false | the hourly Needs a look helper answers what it is sure of |
+| `tray_helper_max` | 40 | the most questions one helper run looks at |
+| `ai_model` | claude-opus-5-5 | the model the sorting and the helper use |
 
 ## Deploy
 
 `deploy/deploy.sh` copies the code to `/opt/intake-service` on the Oracle VM, installs the
-venv and starts the agendas, documents and mail timers (each starts
+venv and starts the agendas, documents, mail and tray timers (each starts
 `intake@<command>.service`). The nightly sheet sync **writes the Excel on SharePoint**, so
 its timer starts only with `deploy/deploy.sh --with-sheet-sync`. Secrets come from the chat
 service's and the WhatsApp Filer's `.env` files; see `deploy/env`. The mail reader's Claude

@@ -29,6 +29,8 @@ function undoHint(action: IntakeAction, coversRowLine: boolean): string {
       return "Takes the row off the sheet.";
     case "note_added":
       return "Removes this note from the project.";
+    case "tray_answered":
+      return "Puts the question back in Needs a look and takes off what the answer added.";
     default:
       return "Removes this line from the row.";
   }
@@ -104,11 +106,13 @@ function ActionLine({ action, child = false, covered = false, coversRowLine = fa
   );
 }
 
-/** A filing with the row line it wrote beneath it; one Undo on the filing takes both back. */
+/** A filing with the row line it wrote beneath it (or a helper's answer with what it added); one Undo takes all of it back. */
 function ArrivalLines({ arrival, showProject }: { arrival: Arrival<IntakeAction>; showProject: boolean }) {
   const { lead, rest } = arrival;
-  const leadCovers = lead.kind === "version_filed" && !isUndone(lead);
-  const coveredIds = new Set(leadCovers ? rest.filter((a) => ROW_LINES.includes(a.kind) && !isUndone(a)).map((a) => a.id) : []);
+  // A filing's Undo takes its row line back; a helper's answer takes back every row and line it added.
+  const leadCovers = (lead.kind === "version_filed" || lead.kind === "tray_answered") && !isUndone(lead);
+  const covers = lead.kind === "tray_answered" ? [...ROW_LINES, "row_created"] : ROW_LINES;
+  const coveredIds = new Set(leadCovers ? rest.filter((a) => covers.includes(a.kind) && !isUndone(a)).map((a) => a.id) : []);
   return (
     <>
       <ActionLine action={lead} showProject={showProject} coversRowLine={coveredIds.size > 0} />

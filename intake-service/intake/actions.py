@@ -14,7 +14,8 @@ import uuid
 
 from .hub import now_iso
 
-KINDS = ('version_filed', 'row_update', 'row_moved', 'row_created', 'note_added', 'project_created')
+KINDS = ('version_filed', 'row_update', 'row_moved', 'row_created', 'note_added', 'project_created',
+         'tray_answered')       # a Needs a look question the helper answered; Undo puts it back
 SOURCES = ('agenda', 'whatsapp', 'email', 'excel')
 ROW_FIELDS = ('status', 'currently_with')        # what a move may change, and what Undo puts back
 

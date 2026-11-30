@@ -3,14 +3,15 @@
 # and its timers). Same recipe as law-monitor/deploy.sh: copy the code, install the deps
 # into the venv, reload systemd, enable the timers.
 #
-#   intake-service/deploy/deploy.sh                     deploy; start the agendas, documents and mail timers
+#   intake-service/deploy/deploy.sh                     deploy; start the agendas, documents, mail and tray timers
 #   intake-service/deploy/deploy.sh --with-sheet-sync   ...and the nightly Excel sync as well
 #   intake-service/deploy/deploy.sh --run               deploy, then run the agendas once and show the log
 #
 # The nightly sheet sync WRITES the Transactions Excel on SharePoint, so it starts only
 # when asked for by name. The documents timer files nothing until the "Hub Intake"
 # account exists (deploy/make_intake_user.py); the mail timer does nothing until the
-# owner has granted the consent and turned mail_enabled on.
+# owner has granted the consent and turned mail_enabled on; the tray timer does nothing
+# until tray_helper_enabled is on.
 #
 # No .env is copied: the units read /opt/chat-service/.env and /opt/whatsapp-filer/.env
 # (see deploy/env). Deploying itself touches nothing in the Hub or on SharePoint.
@@ -25,7 +26,7 @@ echo "Deploying intake-service to $HOST:$DEST"
 COPYFILE_DISABLE=1 tar czf /tmp/intake-service.tgz -C "$HERE" intake config deploy requirements.txt README.md
 scp -q -i "$KEY" /tmp/intake-service.tgz "$HOST:/tmp/"
 
-TIMERS="intake-agendas.timer intake-documents.timer intake-mail.timer"
+TIMERS="intake-agendas.timer intake-documents.timer intake-mail.timer intake-tray.timer"
 case " $* " in *" --with-sheet-sync "*) TIMERS="$TIMERS intake-sheet-sync.timer" ;; esac
 
 ssh -i "$KEY" "$HOST" "set -euo pipefail
@@ -34,7 +35,7 @@ ssh -i "$KEY" "$HOST" "set -euo pipefail
   [ -x venv/bin/python ] || /usr/bin/python3.11 -m venv venv
   venv/bin/pip install -q --upgrade pip && venv/bin/pip install -q -r requirements.txt
   sudo cp deploy/intake@.service deploy/intake-*.timer /etc/systemd/system/
-  for cmd in sheet-sync documents mail; do
+  for cmd in sheet-sync documents mail tray; do
     sudo mkdir -p /etc/systemd/system/intake@\$cmd.service.d
     sudo cp deploy/intake@\$cmd.service.d/override.conf /etc/systemd/system/intake@\$cmd.service.d/
   done

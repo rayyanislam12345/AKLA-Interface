@@ -289,6 +289,9 @@ export function pickTeam(obj: unknown, ...keys: string[]): string[] {
  * whichever keys it has, and a missing key must never blank the page.
  */
 export interface TrayItemView {
+  /** Why Claude left this to a person (the Needs a look helper, or the agenda sorting), and when it looked. */
+  claudeNote: string;
+  claudeLookedAt: string;
   person: string;
   personId: string | null;
   transaction: string;
@@ -415,6 +418,8 @@ export function readTrayItem(item: { payload: unknown; guess?: unknown; kind?: s
     near: pickList(g, "near")
       .map((n) => ({ matterId: pickText(n, "matter_id"), name: pickText(n, "name") }))
       .filter((n) => n.matterId),
+    claudeNote: pickText(pickObject(p, "helper"), "why") || pickText(pickObject(p, "ai"), "why"),
+    claudeLookedAt: pickText(pickObject(p, "helper"), "looked_at"),
   };
 }
 

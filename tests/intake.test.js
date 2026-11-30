@@ -212,3 +212,17 @@ test('the name key is the database\'s: lower case, anything else one space, trim
   assert.equal(nameKey('adb  M6'), nameKey('ADB – M6'));
   assert.notEqual(nameKey('M-6'), nameKey('M6'));
 });
+
+test("the Needs a look helper's answer is its own arrival, named by the answer and undone whole", () => {
+  assert.equal(actionVerb('tray_answered'), 'Answered');
+  assert.equal(canUndo({ kind: 'tray_answered', undoneAt: null }), true);
+  assert.equal(canUndo({ kind: 'tray_answered', undoneAt: '2026-11-30T10:00:00Z' }), false);
+  const at = '2026-11-30T10:00:00Z';
+  const [arrival] = groupArrivals([
+    { id: 'u1', groupId: 'g', kind: 'row_update', createdAt: at },
+    { id: 'r1', groupId: 'g', kind: 'row_created', createdAt: at },
+    { id: 't1', groupId: 'g', kind: 'tray_answered', createdAt: at },
+  ]);
+  assert.equal(arrival.lead.id, 't1');
+  assert.deepEqual(arrival.rest.map((a) => a.id), ['r1', 'u1']);
+});

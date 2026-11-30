@@ -1,4 +1,4 @@
-"""python -m intake <command>: load-sheet, agendas, sheet-sync, documents, projects, mail, status."""
+"""python -m intake <command>: load-sheet, agendas, sheet-sync, documents, projects, mail, tray, status."""
 import argparse
 import sys
 from datetime import date, datetime, timezone
@@ -22,6 +22,9 @@ def main(argv=None):
     src.add_argument('--sharepoint', action='store_true', help='the Daily Agendas folder on SharePoint')
     p.add_argument('--since', type=date.fromisoformat, help='only files dated on or after YYYY-MM-DD')
     p.add_argument('--sheet', help='take the rows from this workbook instead of the Hub (an offline test)')
+    ai = p.add_mutually_exclusive_group()
+    ai.add_argument('--ai', dest='ai', action='store_const', const=True, help='let Claude sort the unsure lines (default: the ai_sort_rows setting)')
+    ai.add_argument('--no-ai', dest='ai', action='store_const', const=False, help='match without Claude')
     p.add_argument('--dry-run', action='store_true')
 
     p = sub.add_parser('sheet-sync', help='read the sheet\'s edits back, then rewrite it from the Hub')
@@ -52,6 +55,17 @@ def main(argv=None):
     p.add_argument('--write', action='store_true', help='with --dir: really act on the sample messages (default is a dry run)')
     p.add_argument('--dry-run', action='store_true')
 
+    p = sub.add_parser('rows', help='tidy the rows the intake made: Claude proposes a plan, a person approves it, then it is applied')
+    what = p.add_mutually_exclusive_group(required=True)
+    what.add_argument('--plan', metavar='FILE', help='ask Claude and write the proposals to FILE (changes nothing)')
+    what.add_argument('--apply', metavar='FILE', help='carry out the entries FILE marks "approve": true')
+    p.add_argument('--project', help='with --plan: only the projects whose client or name contains this')
+
+    p = sub.add_parser('tray', help='the Needs a look helper: Claude answers what it is sure of, and leaves the rest')
+    p.add_argument('--limit', type=int, help='the most questions this run looks at (default: the tray_helper_max setting)')
+    p.add_argument('--force', action='store_true', help='run even while tray_helper_enabled is off (use with --dry-run to preview)')
+    p.add_argument('--dry-run', action='store_true', help='ask Claude and say what it would answer; change nothing')
+
     sub.add_parser('status', help='the last runs and what waits in the tray')
 
     args = ap.parse_args(argv)
@@ -72,7 +86,7 @@ def main(argv=None):
         elif args.command == 'agendas':
             from .agendas import run_agendas
             summary = run_agendas(db, folder=args.dir, use_sharepoint=args.sharepoint, since=args.since,
-                                  dry_run=dry, rows_sheet=args.sheet)
+                                  dry_run=dry, rows_sheet=args.sheet, ai=args.ai)
             _print_agendas(summary)
         elif args.command == 'sheet-sync':
             from .sync import run_sync
@@ -93,6 +107,13 @@ def main(argv=None):
             else:
                 since = datetime.combine(args.since, datetime.min.time(), tzinfo=timezone.utc) if args.since else None
                 run_mail(db, mailboxes=args.mailbox or None, dry_run=db.dry_run, limit=args.limit, since=since)
+        elif args.command == 'rows':
+            _rows(db, args)
+        elif args.command == 'tray':
+            from .tray_helper import run_tray
+            summary = run_tray(db, dry_run=db.dry_run, limit=args.limit, force=args.force)
+            if (summary or {}).get('error'):
+                sys.exit(1)
         elif args.command == 'status':
             _status(db)
     except Exception as e:
@@ -140,11 +161,31 @@ def _projects(db, args):
         summary.get('already_there', 0), summary.get('left_out', 0), summary.get('no_name', 0))
 
 
+def _rows(db, args):
+    from . import rowtidy
+    if args.plan:
+        from .judge import Judge
+        judge = Judge(db)
+        if not judge.ready:
+            warn('Claude is not available (no key or no package)')
+            sys.exit(1)
+        plan = rowtidy.plan_tidy(db, judge, project=args.project)
+        rowtidy.write_plan(args.plan, plan)
+        for e in plan:
+            to = e.get('new_name') or e.get('into') or ', '.join(p['to'] for p in e.get('parts') or [])
+            log('  %s %-6s %s%s  [%s%s]', 'APPROVE' if e['approve'] else '   -   ', e['action'], e['row'][:70],
+                f' -> {to}' if to else '', e['confidence'], '; ' + '; '.join(e['problems']) if e['problems'] else '')
+        log('%d proposals (%d approved), Claude cost $%.3f. Read %s, change "approve" where you disagree, then: '
+            'python -m intake rows --apply %s', len(plan), sum(1 for e in plan if e['approve']), judge.usd, args.plan, args.plan)
+        return
+    log('rows tidied: %s', rowtidy.apply_plan(db, args.apply))
+
+
 def _status(db):
     # The documents and mail runs come round every ten minutes, so the newest ten runs
     # would all be theirs: show the last run of each kind instead.
     print('Last run of each kind:')
-    for kind in ('load', 'agendas', 'sheet_sync', 'documents', 'mail', 'projects'):
+    for kind in ('load', 'agendas', 'sheet_sync', 'documents', 'mail', 'projects', 'tray'):
         for r in db.select('intake_runs', {'kind': f'eq.{kind}'}, 'kind,started_at,finished_at,ok,summary,error',
                            order='started_at.desc', limit=1):
             s = r.get('summary') or {}
@@ -166,7 +207,8 @@ def _status(db):
     print(f'Documents: {len(filed)} filed into projects, {len(waiting)} waiting')
     print(f"  the Hub Intake account: {'there' if _intake_user(db) else 'MISSING (nothing can be filed; run deploy/make_intake_user.py)'}")
     for key in ('auto_create_rows', 'sheet_sync', 'stale_after_days', 'file_documents', 'documents_move_rows',
-                'documents_set_status', 'auto_create_projects', 'mail_enabled', 'mail_mailboxes'):
+                'documents_set_status', 'auto_create_projects', 'mail_enabled', 'mail_mailboxes',
+                'ai_sort_rows', 'tray_helper_enabled', 'tray_helper_max', 'ai_model'):
         print(f'  setting {key} = {db.setting(key)}')
 
 

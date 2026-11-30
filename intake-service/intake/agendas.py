@@ -9,7 +9,7 @@ import re
 import tempfile
 from datetime import datetime
 
-from . import actions, config, hub
+from . import actions, config, hub, rowsort
 from .agenda import parse_agenda, parse_file_name
 from .db import in_list
 from .log import log, warn
@@ -17,7 +17,8 @@ from .match import Matcher, name_key
 from .projects import propose_project, ready_matcher
 
 
-def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False, rows_sheet=None):
+def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False, rows_sheet=None, ai=None):
+    """ai: let Claude sort the lines the plain matcher is not sure of (None: intake_settings.ai_sort_rows)."""
     # The YAML with the Hub's project names laid over it, after any project decisions made in the tray.
     matcher = ready_matcher(db, dry_run=dry_run)
     tz = config.tz()
@@ -26,12 +27,14 @@ def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False
     auto_create = bool(db.setting('auto_create_rows', False))
     rows = hub.rows_from_sheet(rows_sheet, matcher) if rows_sheet else hub.load_rows(db)
     seen_names, seen_hashes = _already_read(db)
+    sorter = _sorter(db, ai)
 
     files = _files(folder, use_sharepoint, since, seen_names)
     run_id = hub.start_run(db, 'agendas')
     summary = {'files_seen': len(files), 'files_read': 0, 'files_failed': 0, 'files_skipped_dup': 0, 'blocks': 0,
                'internal_blocks': 0, 'matched': 0, 'unsure': 0, 'no_row': 0, 'created': 0, 'time_lines': 0,
-               'time_trayed': 0, 'projects_proposed': 0, 'unresolved_transactions': {}, 'matches': [], 'dry_run': dry_run}
+               'time_trayed': 0, 'projects_proposed': 0, 'sorted_lines': 0, 'sorted_parts': 0, 'ai_usd': 0.0,
+               'unresolved_transactions': {}, 'matches': [], 'dry_run': dry_run}
     proposed = set()             # Transaction strings already put forward as a missing project in this run
     try:
         for path in files:
@@ -48,9 +51,11 @@ def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False
                 db.insert('intake_agendas', _agenda_record(agenda, people, matcher, 0, 0, 0))
                 continue
             seen_hashes.add(agenda['sha256'])
-            counts = _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, summary, proposed)
+            counts = _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, summary, proposed, sorter)
             db.insert('intake_agendas', _agenda_record(agenda, people, matcher, *counts))
             summary['files_read'] += 1
+        if sorter:
+            summary['ai_usd'] = round(sorter.judge.usd, 4)
         hub.finish_run(db, run_id, True, _trim(summary))
     except Exception as e:
         hub.finish_run(db, run_id, False, _trim(summary), repr(e))
@@ -127,7 +132,40 @@ def _propose(db, matcher, transaction, name, person, day, summary, proposed):
         summary['projects_proposed'] += 1
 
 
-def _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, summary, proposed=None):
+class _Sorter:
+    """Claude's judge for the lines the matcher cannot settle, with the rows' recent lines cached for the run."""
+
+    def __init__(self, db, judge):
+        self.db, self.judge, self._lines = db, judge, {}
+
+    def updates(self, rows):
+        missing = [r['id'] for r in rows if r['id'] not in self._lines]
+        if missing and not self.db.offline:
+            got = hub.updates_for(self.db, missing)
+            for rid in missing:
+                self._lines[rid] = list(reversed(got.get(rid) or []))       # newest first
+        return {r['id']: self._lines.get(r['id'], []) for r in rows}
+
+
+def _sorter(db, ai):
+    if ai is None:
+        ai = bool(db.setting('ai_sort_rows', False))
+    if not ai:
+        return None
+    from .judge import Judge
+    judge = Judge(db)
+    if not judge.ready:
+        warn('Claude is not available (no key or no package): lines are matched without it')
+        return None
+    return _Sorter(db, judge)
+
+
+def _project_label(entry):
+    pairs = (entry or {}).get('pairs') or []
+    return ' · '.join(p for p in pairs[0] if p) if pairs else (entry or {}).get('name') or ''
+
+
+def _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, summary, proposed=None, sorter=None):
     proposed = set() if proposed is None else proposed
     name = agenda['file_name']
     person = matcher.person(agenda['person'] or '') or (agenda['person'] or '')
@@ -159,6 +197,14 @@ def _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, su
                   'complete': block['complete'], 'day': block['day'], 'row_id': row['id'] if row else None,
                   'row_deliverable': row['deliverable'] if row else None, 'deliverable_score': round(d_score, 3),
                   'result': grade}
+        if sorter and known and candidates is not None and (grade != 'high' or rowsort.needs_sorting(block)):
+            done = _sort_block(db, sorter, block, entry, candidates, rows, ranked, payload, person, person_id, at,
+                               name, settings, auto_create, matcher, summary, record)
+            if done is not None:
+                matched += done[0]
+                trayed += done[1]
+                summary['matches'].append(record)
+                continue
         if grade == 'high':
             _apply_block(db, row, block, person, person_id, at, name, settings)
             summary['matched'] += 1
@@ -188,12 +234,77 @@ def _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, su
     return matched, trayed, time_lines
 
 
+def _sort_block(db, sorter, block, entry, candidates, rows, ranked, payload, person, person_id, at, name, settings,
+                auto_create, matcher, summary, record):
+    """Claude splits the line into its documents and puts each on its row, on a new row, or in Needs a look.
+    Returns (matched, trayed), or None when Claude could not be asked (the plain matcher then decides)."""
+    line = {'via': 'agenda', 'person': person, 'date': payload['date'], 'transaction': block['transaction'],
+            'project': _project_label(entry), 'deliverable': block['complete'], 'day_deliverable': block['day'],
+            'scope': block['scope'], 'status': block['status']}
+    candidates = list(candidates)
+    parts = rowsort.sort_line(sorter.judge, line, candidates, sorter.updates(candidates),
+                              allow_new=auto_create and not db.offline)
+    if not parts:
+        return None
+    summary['sorted_lines'] += 1
+    record['result'], record['parts'] = 'sorted', []
+    matched = trayed = 0
+    for part in parts:
+        summary['sorted_parts'] += 1
+        sure = part['confidence'] == 'high'
+        if sure and part['row']:
+            # a split line's "Day deliverable" belongs to one of its parts, so it is not repeated on each
+            _apply_text(db, part['row'], part['text'], block if len(parts) == 1 else dict(block, day=''),
+                        person, person_id, at, name, settings)
+            summary['matched'] += 1
+            matched += 1
+            outcome = f"row: {part['row']['deliverable']}"
+        elif sure and part['new_name']:
+            new_row = dict(_new_row(entry, block, person, matcher), deliverable=part['new_name'])
+            created = _create_row(db, rows, new_row, {'scope': part['text'], 'complete': part['new_name']},
+                                  person, person_id, at, name)
+            candidates.append(rows[-1])
+            summary['created'] += 1
+            matched += 1
+            outcome = f"new row: {part['new_name']}"
+            part = dict(part, row=created)
+        else:
+            item = dict(payload, deliverable=part['document'] or payload['deliverable'], scope=part['text'],
+                        ai={'why': part['why'], 'confidence': part['confidence'],
+                            **({'new_name': part['new_name']} if part['new_name'] else {})})
+            guess_row = part['row'] or (ranked[0][1] if ranked else None)
+            if guess_row is not None:
+                others = [{'row_id': r['id'], 'deliverable': r['deliverable'], 'confidence': f'{s:.2f}'}
+                          for s, r in ranked if r['id'] != guess_row['id']][:2]
+                db.insert('intake_tray', {'kind': 'agenda_line_unsure', 'payload': item,
+                                          'guess': {'row_id': guess_row['id'], 'row_deliverable': guess_row['deliverable'],
+                                                    'confidence': part['confidence'], 'others': others}})
+                summary['unsure'] += 1
+            else:
+                draft = _new_row(entry, block, person, matcher)
+                if part['new_name']:
+                    draft['deliverable'] = part['new_name']
+                db.insert('intake_tray', {'kind': 'agenda_line_no_row', 'payload': item,
+                                          'guess': {'new_row': draft, 'confidence': part['confidence']}})
+                summary['no_row'] += 1
+            trayed += 1
+            outcome = 'Needs a look' + (f" (maybe {part['row']['deliverable']})" if part['row'] else
+                                        f" (maybe new: {part['new_name']})" if part['new_name'] else '')
+        record['parts'].append({'document': part['document'], 'outcome': outcome, 'confidence': part['confidence']})
+        log('  sorted %s / %s: %s -> %s [%s]', person, block['transaction'], part['document'], outcome, part['confidence'])
+    return matched, trayed
+
+
 def _apply_block(db, row, block, person, person_id, at, name, settings):
-    body = re.sub(r'\s+', ' ', block['scope'] or block['complete']).strip()
-    day, complete = (block['day'] or '').strip(), (block['complete'] or '').strip()
+    _apply_text(db, row, block['scope'] or block['complete'], block, person, person_id, at, name, settings)
+
+
+def _apply_text(db, row, text, block, person, person_id, at, name, settings):
+    body = re.sub(r'\s+', ' ', text or block['complete'] or '').strip()
+    day, complete = (block.get('day') or '').strip(), (block.get('complete') or '').strip()
     if day and complete and day.lower() != complete.lower() and day.lower() not in body.lower():
         body = f'{body} Day deliverable: {day}'
-    status = (block['status'] or '').lower()
+    status = (block.get('status') or '').lower()
     # the writer says the deliverable sits with them; the row's status is never changed from an agenda
     changes = {'currently_with': person} if any(phrase in status for phrase in settings['pending_with_me']) else None
     # the line and the move go through actions, so both are logged and a person can undo them
@@ -213,7 +324,7 @@ def _new_row(entry, block, person, matcher):
             'team': [person] if person else [], 'matter_id': matcher.matter_for(client, project, block['complete'])}
 
 
-def _create_row(db, rows, new_row, block, person, person_id, at, name):
+def _create_row(db, rows, new_row, block, person, person_id, at, name, group=None):
     sort_order = max((r['sort_order'] for r in rows), default=0) + 1
     created = db.insert('transaction_rows', {
         'sort_order': sort_order, 'client': new_row['client'], 'project': new_row['project'],
@@ -222,7 +333,7 @@ def _create_row(db, rows, new_row, block, person, person_id, at, name):
     rows.append(dict(created, archived_at=None))
     body = re.sub(r'\s+', ' ', block['scope'] or block['complete']).strip()
     # the new row and its first line are one arrival: logged together, each of them undoable
-    group = actions.new_group()
+    group = group or actions.new_group()
     detail = {'from': person, 'via': 'agenda', 'file': name}
     actions.record(db, 'row_created', 'agenda', f"{new_row['deliverable']} \u00b7 new row", source_ref=name,
                    detail=dict(detail, client=new_row['client'], project=new_row['project']), group_id=group,

@@ -1,0 +1,14 @@
+[Unit]
+Description=The Needs a look helper: Claude answers the questions it is sure of, every hour
+
+[Timer]
+# Hourly, at twenty-five past, clear of the agendas run (02:30) and the ten-minute jobs'
+# busiest minutes. A run that finds tray_helper_enabled off ends in a second or two.
+OnCalendar=*:25
+Unit=intake@tray.service
+Persistent=false
+RandomizedDelaySec=60
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

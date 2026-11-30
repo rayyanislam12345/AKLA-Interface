@@ -8,11 +8,12 @@
 import { groupByDay, karachiDateKey, pickText, zonedTime } from "./transactions.ts";
 import type { DayGroup } from "./transactions.ts";
 
-export const ACTION_KINDS = ["version_filed", "row_update", "row_moved", "row_created", "note_added", "project_created"] as const;
+export const ACTION_KINDS = ["version_filed", "row_update", "row_moved", "row_created", "note_added", "project_created", "tray_answered"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 // A project the Hub created is closed or deleted from its own page, not undone here.
-export const UNDOABLE_KINDS: readonly string[] = ["version_filed", "row_update", "row_moved", "row_created", "note_added"];
+// An answer the Needs a look helper gave is undone whole: the question goes back to Needs a look.
+export const UNDOABLE_KINDS: readonly string[] = ["version_filed", "row_update", "row_moved", "row_created", "note_added", "tray_answered"];
 
 const VERBS: Record<string, string> = {
   version_filed: "Filed",
@@ -21,6 +22,7 @@ const VERBS: Record<string, string> = {
   note_added: "Noted",
   row_created: "New row",
   project_created: "New project",
+  tray_answered: "Answered",
 };
 
 /** The one or two words that say what kind of thing happened. */
@@ -272,7 +274,8 @@ export interface Arrival<A> {
 }
 
 // Which action of an arrival names it: the document, before the row line it wrote.
-const LEAD_ORDER = ["version_filed", "project_created", "row_created", "row_moved", "row_update", "note_added"];
+// The helper's answer names its arrival: the rows and lines it added sit under it, and its Undo takes them back.
+const LEAD_ORDER = ["tray_answered", "version_filed", "project_created", "row_created", "row_moved", "row_update", "note_added"];
 
 function leadRank(kind: string): number {
   const i = LEAD_ORDER.indexOf(kind);
