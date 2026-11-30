@@ -250,3 +250,15 @@ class RowTidyTest(unittest.TestCase):
         judge = FakeJudge({'rows': [{'row': 'R7', 'action': 'rename', 'new_name': 'Something', 'into': '', 'parts': [],
                                      'confidence': 'medium', 'why': 'x'}]})
         self.assertFalse(self.rowtidy.plan_tidy(self.db, judge)[0]['approve'])
+
+
+class RowTidySelfTargetTest(RowTidyTest):
+    def test_a_part_that_stays_on_the_split_row_becomes_a_new_row_under_its_name(self):
+        judge = FakeJudge({'rows': [{'row': 'R7', 'action': 'split', 'new_name': '', 'into': '', 'confidence': 'high', 'why': 'x',
+                                     'parts': [{'target': 'R2', 'new_name': '', 'lines': [{'line': 'L1', 'text': 'RFP call.'}]},
+                                               {'target': 'R7', 'new_name': 'Legal Opinion on Riba', 'lines': [{'line': 'L1', 'text': 'Riba.'}]}]}]})
+        entry = self.rowtidy.plan_tidy(self.db, judge)[0]
+        self.assertEqual((entry['approve'], entry['parts'][1]['new_name']), (True, 'Legal Opinion on Riba'))
+        judge = FakeJudge({'rows': [{'row': 'R7', 'action': 'split', 'new_name': '', 'into': '', 'confidence': 'high', 'why': 'x',
+                                     'parts': [{'target': 'R7', 'new_name': '', 'lines': [{'line': 'L1', 'text': 'Riba.'}]}]}]})
+        self.assertFalse(self.rowtidy.plan_tidy(self.db, judge)[0]['approve'])

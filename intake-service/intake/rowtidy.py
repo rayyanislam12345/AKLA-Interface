@@ -35,7 +35,8 @@ says nothing ("The Note"). You are shown all of a project's rows. For each row m
 find out what the document is; if they do not say, keep it rather than invent a name.
 - "merge": it is the same document as another row; into is that row (R<n>).
 - "split": it holds several documents. Give one part per document: target is the row it belongs on \
-(R<n>) or NEW with new_name; lines lists each of the row's lines (L<n>) that belongs to the part, with \
+(R<n>) or NEW with new_name (for the part that would stay on the row being split, use NEW with that \
+document's proper name: the old row is archived); lines lists each of the row's lines (L<n>) that belongs to the part, with \
 text: the words of that line about this document only (the writer's own words; never add facts). \
 Every line of the row must appear in at least one part.
 Where rows differ only by a section or phase (Section 1 / Section 2), merge or split onto one only when \
@@ -157,6 +158,9 @@ def _entry(p, row, rkeys, lkeys, own_lines):
             target = str(part.get('target') or '').upper()
             dest = rkeys.get(target)
             name = rowsort._clip(part.get('new_name'), 160).strip(' .')
+            if dest is not None and dest['id'] == row['id']:
+                # "stays on this row": the row is archived, so this part becomes a new row under its proper name
+                dest, target = None, 'NEW'
             item = {'to': dest['deliverable'] if dest else (f'NEW: {name}' if name else '?'),
                     'to_row_id': dest['id'] if dest and dest['id'] != row['id'] else None,
                     'new_name': name if target == 'NEW' else '', 'lines': []}
