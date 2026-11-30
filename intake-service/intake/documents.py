@@ -137,6 +137,26 @@ class _Run:
         self.sharepoint_down = None
         self.record_failures = 0
         self._projects, self._rows, self._types, self._names = {}, None, None, {}
+        self._judge, self._lines = False, {}
+        self.ai = _on(db.setting('ai_sort_rows', False)) and not dry_run and not db.offline
+
+    def judge(self):
+        """Claude's judge for a document the plain matcher cannot place on a row, or None."""
+        if self._judge is False:
+            self._judge = None
+            if self.ai:
+                from .judge import Judge
+                judge = Judge(self.db)
+                self._judge = judge if judge.ready else None
+        return self._judge
+
+    def row_updates(self, rows):
+        missing = [r['id'] for r in rows if r['id'] not in self._lines]
+        if missing:
+            got = hub.updates_for(self.db, missing)
+            for rid in missing:
+                self._lines[rid] = list(reversed(got.get(rid) or []))
+        return {r['id']: self._lines.get(r['id'], []) for r in rows}
 
     # ---- read once, kept for the run
     def documents(self, matter_id):
@@ -951,6 +971,24 @@ def _after_save(run, frow, irow, who, matter_id, doc_title, saved, entry, say, a
 # The row line
 # ---------------------------------------------------------------------------
 
+def _judged_row(run, frow, who, candidates, arrived):
+    judge = run.judge()
+    if judge is None or judge.capped:
+        return None
+    from . import rowsort
+    line = {'via': 'email', 'person': who.get('full') or who.get('name'), 'date': (_sent_iso(frow) or '')[:10],
+            'subject': f"A document was filed: {frow.get('filed_name') or arrived}",
+            'project': ' · '.join(x for x in (candidates[0].get('client'), candidates[0].get('project')) if x),
+            'deliverable': frow.get('title') or arrived,
+            'ask': f"{(frow.get('doc_status') or 'Document').strip()} of {frow.get('title') or arrived} "
+                   f"({'sent by the firm' if who.get('firm') else 'received from outside the firm'})"}
+    parts = rowsort.sort_line(judge, line, candidates, run.row_updates(candidates), allow_new=False)
+    if not parts or len(parts) != 1:
+        return None
+    part = parts[0]
+    return part['row'] if part['row'] is not None and part['confidence'] == 'high' else None
+
+
 def row_line(status_word, who, source, chat, file_name):
     """The one sentence a filing adds to its Transactions row.
 
@@ -980,9 +1018,95 @@ def _row_line(run, frow, who, matter_id, entry):
     arrived = filenames.parse_file_name(filenames.clean_original_name(frow.get('original_name') or ''))['title']
     row, score, _ = run.matcher.match_row([frow.get('title') or '', arrived], candidates, frow.get('transaction_name') or '')
     if not row or score < run.high:
-        return None, None, None
+        # the name alone does not say: Claude reads the title against the project's rows (a sure answer only;
+        # a filed document never starts a row and never asks a question: the filing itself stands either way)
+        row = _judged_row(run, frow, who, candidates, arrived)
+        if row is None:
+            return None, None, None
     body = row_line(frow.get('doc_status'), who, frow.get('source'), frow.get('chat'), frow.get('filed_name'))
     changes = None
     if run.set_status and not who['firm'] and row.get('status') in MOVED_BY_OUTSIDER:
         changes = {'status': STATUS_AFTER_OUTSIDER}
     return row, body, changes
+
+
+# ---------------------------------------------------------------------------
+# Documents already filed with no line on a row (audit, 30 Nov 2026: 325 of 349)
+# ---------------------------------------------------------------------------
+
+def place_filed(db, limit=None, dry_run=False, matcher=None, judge=None):
+    """Gives each filed document that has no row line its line, where the row is sure: the plain matcher
+    first, then Claude. The line is dated when the document was sent and joins its filing's Undo group.
+    History only: no status or 'currently with' is changed. Safe to repeat."""
+    from . import rowsort
+    from .judge import Judge
+    from .match import Matcher
+    matcher = matcher or Matcher(db)
+    rows = hub.load_rows(db)
+    high = (getattr(matcher, 'th', None) or config.thresholds())['deliverable_high']
+    judge = judge or Judge(db)
+    judge = judge if judge.ready else None
+    waiting = db.select('intake_documents', {'outcome': 'eq.filed', 'row_id': 'is.null', 'matter_id': 'not.is.null'},
+                        'id,filer_id,title,doc_status,source,chat,sender,sender_id,sent_at,filed_name,original_name,'
+                        'transaction_name,matter_id', order='sent_at.asc')
+    if limit:
+        waiting = waiting[:limit]
+    summary = {'looked': 0, 'placed': 0, 'by_matcher': 0, 'by_claude': 0, 'no_rows': 0, 'left': 0, 'usd': 0.0, 'dry_run': dry_run}
+    lines = {}
+
+    def updates(candidates):
+        missing = [r['id'] for r in candidates if r['id'] not in lines]
+        if missing:
+            got = hub.updates_for(db, missing)
+            for rid in missing:
+                lines[rid] = list(reversed(got.get(rid) or []))
+        return {r['id']: lines.get(r['id'], []) for r in candidates}
+
+    for d in waiting:
+        if judge is not None and judge.capped:
+            break
+        summary['looked'] += 1
+        candidates = [r for r in rows if r.get('matter_id') == d['matter_id'] and not r.get('archived_at')
+                      and not _CONTINUATION.match((r.get('deliverable') or '').strip())]
+        if not candidates:
+            summary['no_rows'] += 1
+            continue
+        arrived = filenames.parse_file_name(filenames.clean_original_name(d.get('original_name') or ''))['title']
+        sender = d.get('sender') or ''
+        who = {'firm': bool(d.get('sender_id')), 'full': sender, 'name': sender, 'first': sender.split()[0] if sender else '',
+               'id': d.get('sender_id')}
+        row, score, _ = matcher.match_row([d.get('title') or '', arrived], candidates, d.get('transaction_name') or '')
+        how = 'by_matcher'
+        if not row or score < high:
+            row, how = None, 'by_claude'
+            if judge is not None:
+                line = {'via': 'email', 'person': sender, 'date': str(d.get('sent_at') or '')[:10],
+                        'subject': f"A document was filed: {d.get('filed_name') or arrived}",
+                        'project': ' · '.join(x for x in (candidates[0].get('client'), candidates[0].get('project')) if x),
+                        'deliverable': d.get('title') or arrived,
+                        'ask': f"{(d.get('doc_status') or 'Document').strip()} of {d.get('title') or arrived} "
+                               f"({'sent by the firm' if who['firm'] else 'received from outside the firm'})"}
+                parts = rowsort.sort_line(judge, line, candidates, updates(candidates), allow_new=False)
+                if parts and len(parts) == 1 and parts[0]['row'] is not None and parts[0]['confidence'] == 'high':
+                    row = parts[0]['row']
+        if row is None:
+            summary['left'] += 1
+            continue
+        body = row_line(d.get('doc_status'), who, d.get('source'), d.get('chat'), d.get('filed_name'))
+        summary['placed'] += 1
+        summary[how] += 1
+        log('  %s -> %s', d.get('filed_name'), row.get('deliverable'))
+        if dry_run:
+            continue
+        filed = db.select('intake_actions', {'intake_document_id': f"eq.{d['id']}", 'kind': 'eq.version_filed', 'undone_at': 'is.null'},
+                          'group_id', limit=1)
+        source = d.get('source') if d.get('source') in actions.SOURCES else 'whatsapp'
+        actions.add_row_update(db, row, body, source=source, source_ref=f"filer:{d['filer_id']}", at=d.get('sent_at'),
+                               author=who['first'] if who['firm'] and who['first'] else None, author_id=d.get('sender_id'),
+                               detail={'from': sender or None, 'chat': d.get('chat'), 'via': source, 'file': d.get('filed_name')},
+                               group_id=filed[0]['group_id'] if filed else None, intake_document_id=d['id'])
+        db.patch('intake_documents', {'id': f"eq.{d['id']}"}, {'row_id': row['id']})
+    if judge is not None:
+        summary['usd'] = round(judge.usd, 4)
+    log('documents placed on their rows: %s', hub._summary_line(summary))
+    return summary

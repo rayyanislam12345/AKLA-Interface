@@ -36,6 +36,7 @@ def main(argv=None):
     p.add_argument('--filer-db', help="the Filer's filed.sqlite (default: FILER_DB, else /opt/whatsapp-filer/state/filed.sqlite)")
     p.add_argument('--limit', type=int, help='the most documents this run takes on (default 25; 0 for no limit)')
     p.add_argument('--backfill', action='store_true', help='a bulk run: its indexing waits behind everyone else\'s uploads')
+    p.add_argument('--place-filed', action='store_true', help='one-off: give documents already filed with no row line their line, where the row is sure')
     p.add_argument('--dry-run', action='store_true', help='say what would be filed where; download and write nothing')
 
     p = sub.add_parser('projects', help='the names projects go by, and the projects the Hub is missing')
@@ -110,6 +111,10 @@ def main(argv=None):
             from .sync import run_sync
             run_sync(db, path=args.path, dry_run=dry, out=args.out)
         elif args.command == 'documents':
+            if args.place_filed:
+                from .documents import place_filed
+                place_filed(db, limit=args.limit, dry_run=db.dry_run)
+                return
             from .documents import run_documents
             summary = run_documents(db, filer_db=args.filer_db, limit=args.limit, backfill=args.backfill, dry_run=db.dry_run)
             if (summary or {}).get('error'):
