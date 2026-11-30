@@ -208,7 +208,7 @@ def handle_message(db, message, matcher, rows, people, settings, classifier, *, 
                 changes['currently_with'] = result['currently_with']
         out['plan']['line'] = {'row': row.get('deliverable'), 'body': line, 'changes': changes}
         already = db.select('transaction_updates', {'row_id': f"eq.{row['id']}", 'source': 'eq.email',
-                                                    'source_ref': f'eq.{key}'}, 'id', limit=1)
+                                                    'source_ref': f'eq.{key}', 'hidden_at': 'is.null'}, 'id', limit=1)
         if not dry_run and not already:
             actions.add_row_update(db, row, line, source='email', source_ref=key, at=sent_iso, author=author,
                                    author_id=author_id, changes=changes, group_id=group,

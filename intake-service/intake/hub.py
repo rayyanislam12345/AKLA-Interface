@@ -38,7 +38,8 @@ def updates_for(db, row_ids):
     out = {rid: [] for rid in row_ids}
     for start in range(0, len(row_ids), 100):
         chunk = row_ids[start:start + 100]
-        for u in db.select('transaction_updates', {'row_id': in_list(chunk)}, 'id,row_id,at,author,body,source', order='at.asc'):
+        for u in db.select('transaction_updates', {'row_id': in_list(chunk), 'hidden_at': 'is.null'},
+                           'id,row_id,at,author,body,source', order='at.asc'):
             out.setdefault(u['row_id'], []).append(u)
     return out
 

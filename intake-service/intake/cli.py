@@ -61,6 +61,9 @@ def main(argv=None):
     what.add_argument('--apply', metavar='FILE', help='carry out the entries FILE marks "approve": true')
     p.add_argument('--project', help='with --plan: only the projects whose client or name contains this')
 
+    p = sub.add_parser('repeats', help='hide repeated agenda lines and replaced agenda versions already on the sheet; fix agenda dates')
+    p.add_argument('--dry-run', action='store_true', help='count what would change; change nothing')
+
     p = sub.add_parser('tray', help='the Needs a look helper: Claude answers what it is sure of, and leaves the rest')
     p.add_argument('--limit', type=int, help='the most questions this run looks at (default: the tray_helper_max setting)')
     p.add_argument('--force', action='store_true', help='run even while tray_helper_enabled is off (use with --dry-run to preview)')
@@ -109,6 +112,9 @@ def main(argv=None):
                 run_mail(db, mailboxes=args.mailbox or None, dry_run=db.dry_run, limit=args.limit, since=since)
         elif args.command == 'rows':
             _rows(db, args)
+        elif args.command == 'repeats':
+            from .repeats import tidy
+            log('repeats: %s', tidy(db, dry_run=db.dry_run))
         elif args.command == 'tray':
             from .tray_helper import run_tray
             summary = run_tray(db, dry_run=db.dry_run, limit=args.limit, force=args.force)

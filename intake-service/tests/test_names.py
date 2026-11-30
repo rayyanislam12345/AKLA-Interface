@@ -100,8 +100,14 @@ class FakeDb:
                 ok = value is not None
             elif cond.startswith('eq.'):
                 ok = value is not None and str(value) == cond[3:]
+            elif cond.startswith('lt.'):
+                ok = value is not None and str(value) < cond[3:]
+            elif cond.startswith('like.'):
+                pattern = '^' + re.escape(cond[5:]).replace(r'\*', '.*') + '$'
+                ok = value is not None and re.match(pattern, str(value)) is not None
             elif cond.startswith('in.(') and cond.endswith(')'):
-                ok = str(value) in [item.strip('"') for item in cond[4:-1].split(',')]
+                import csv
+                ok = str(value) in next(csv.reader([cond[4:-1]], skipinitialspace=True))
             else:
                 raise AssertionError(f'FakeDb does not know the filter {cond!r}')
             if not ok:
@@ -112,6 +118,10 @@ class FakeDb:
     def select(self, table, filters=None, columns='*', order=None, limit=None):
         self.selects.append((table, dict(filters or {}), columns))
         out = [copy.deepcopy(r) for r in self.tables.get(table, []) if self._fits(r, filters)]
+        for part in reversed((order or '').split(',')):
+            if part:
+                column, _, way = part.partition('.')
+                out.sort(key=lambda r: str(r.get(column) or ''), reverse=way.startswith('desc'))
         if table == 'matters' and 'client:clients(name)' in columns:
             clients = {c['id']: c for c in self.tables.get('clients', [])}
             for row in out:

@@ -218,14 +218,14 @@ def apply_plan(db, path):
             db.patch('transaction_rows', {'id': f"eq.{row['id']}"}, {'deliverable': e['new_name'], 'updated_source': 'hub'})
             done['renamed'] += 1
         elif e['action'] == 'merge':
-            lines = db.select('transaction_updates', {'row_id': f"eq.{row['id']}"}, UPDATE_COLUMNS)
+            lines = db.select('transaction_updates', {'row_id': f"eq.{row['id']}", 'hidden_at': 'is.null'}, UPDATE_COLUMNS)
             for u in lines:
                 _copy_line(db, u, e['into_row_id'], u['body'])
                 done['lines_moved'] += 1
             _retire(db, row, lines)
             done['merged'] += 1
         elif e['action'] == 'split':
-            lines = {u['id']: u for u in db.select('transaction_updates', {'row_id': f"eq.{row['id']}"}, UPDATE_COLUMNS)}
+            lines = {u['id']: u for u in db.select('transaction_updates', {'row_id': f"eq.{row['id']}", 'hidden_at': 'is.null'}, UPDATE_COLUMNS)}
             for part in e['parts']:
                 dest = part.get('to_row_id')
                 if not dest:

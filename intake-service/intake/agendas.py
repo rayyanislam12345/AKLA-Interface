@@ -9,7 +9,7 @@ import re
 import tempfile
 from datetime import datetime
 
-from . import actions, config, hub, rowsort
+from . import actions, config, hub, repeats, rowsort
 from .agenda import parse_agenda, parse_file_name
 from .db import in_list
 from .log import log, warn
@@ -33,7 +33,7 @@ def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False
     run_id = hub.start_run(db, 'agendas')
     summary = {'files_seen': len(files), 'files_read': 0, 'files_failed': 0, 'files_skipped_dup': 0, 'blocks': 0,
                'internal_blocks': 0, 'matched': 0, 'unsure': 0, 'no_row': 0, 'created': 0, 'time_lines': 0,
-               'time_trayed': 0, 'projects_proposed': 0, 'sorted_lines': 0, 'sorted_parts': 0, 'ai_usd': 0.0,
+               'time_trayed': 0, 'projects_proposed': 0, 'versions_replaced': 0, 'repeats_skipped': 0, 'sorted_lines': 0, 'sorted_parts': 0, 'ai_usd': 0.0,
                'unresolved_transactions': {}, 'matches': [], 'dry_run': dry_run}
     proposed = set()             # Transaction strings already put forward as a missing project in this run
     try:
@@ -46,11 +46,28 @@ def run_agendas(db, folder=None, use_sharepoint=False, since=None, dry_run=False
                 db.insert('intake_tray', {'kind': 'agenda_unreadable', 'payload': {'file': name, 'error': repr(e)}})
                 warn('%s: unreadable: %r', name, e)
                 continue
+            # the date in the file name is the agenda's date: people copy old agendas and forget the date inside
+            fd = repeats.file_date(name)
+            if fd and agenda['agenda_date'] != fd:
+                log('%s: the agenda inside says %s; the file name\'s %s is used', name, agenda['agenda_date'], fd)
+                agenda['agenda_date'] = fd
             if agenda['sha256'] in seen_hashes:
                 summary['files_skipped_dup'] += 1
                 db.insert('intake_agendas', _agenda_record(agenda, people, matcher, 0, 0, 0))
                 continue
             seen_hashes.add(agenda['sha256'])
+            # a later version of the same person's agenda for the same day replaces the earlier ones
+            if parse_file_name(name)[2] in ('agenda', 'revised'):
+                others = repeats.same_day_agendas(db, matcher.person(agenda['person'] or '') or '', agenda['agenda_date'], name)
+                if any(repeats.version_rank(o) > repeats.version_rank(name) for o in others):
+                    log('%s: a later version of this agenda was already read; this one is left out', name)
+                    summary['versions_replaced'] += 1
+                    db.insert('intake_agendas', _agenda_record(agenda, people, matcher, 0, 0, 0))
+                    continue
+                if others:
+                    hidden, dropped = repeats.replace_versions(db, others, name)
+                    summary['versions_replaced'] += len(others)
+                    log('%s replaces %s: %d line(s) hidden, %d open hour(s) dropped', name, ', '.join(others), hidden, dropped)
             counts = _one_agenda(db, agenda, rows, matcher, people, settings, auto_create, tz, summary, proposed, sorter)
             db.insert('intake_agendas', _agenda_record(agenda, people, matcher, *counts))
             summary['files_read'] += 1
@@ -107,7 +124,8 @@ def _on_or_after(name, since):
 
 def _sort_key(path):
     _, d, _ = parse_file_name(os.path.basename(path))
-    return (d or datetime.min.date(), os.path.basename(path))
+    # an original before its "Revised" / "[Version 2]", whatever the names' alphabetical order
+    return (d or datetime.min.date(), repeats.version_rank(os.path.basename(path)), os.path.basename(path))
 
 
 def _agenda_record(agenda, people, matcher, matched, trayed, time_lines):
@@ -306,6 +324,10 @@ def _apply_text(db, row, text, block, person, person_id, at, name, settings):
     day, complete = (block.get('day') or '').strip(), (block.get('complete') or '').strip()
     if day and complete and day.lower() != complete.lower() and day.lower() not in body.lower():
         body = f'{body} Day deliverable: {day}'
+    # a task copied forward from the person's last agenda is not a new line: at most its new day deliverable
+    body = repeats.repeat_body(db, row, person, at.isoformat() if at else None, body)
+    if body is None:
+        return
     status = (block.get('status') or '').lower()
     # the writer says the deliverable sits with them; the row's status is never changed from an agenda
     changes = {'currently_with': person} if any(phrase in status for phrase in settings['pending_with_me']) else None

@@ -293,6 +293,12 @@ def _row_item(run, item):
         else:
             placed.append(row['deliverable'])
         body = part['text'] if (len(parts) > 1 or not email) else (payload.get('ask') or part['text'])
+        if not email and not part['new_name']:
+            from . import repeats
+            body = repeats.repeat_body(run.db, row, person, at, body)
+            if body is None:           # the person's last line on the row already says this
+                placed[-1] += ' (already there)'
+                continue
         actions.add_row_update(run.db, row, body, source=source, source_ref=ref, at=at, author=_who(person) or None,
                                author_id=person_id, group_id=group,
                                detail={'from': _who(person), 'via': source, 'by': HELPER,
