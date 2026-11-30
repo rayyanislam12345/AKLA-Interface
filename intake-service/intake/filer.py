@@ -30,7 +30,8 @@ DEFAULT_PATH = '/opt/whatsapp-filer/state/filed.sqlite'
 # added on 26 Oct 2026) reads as None.
 COLUMNS = ('id', 'created', 'action', 'sha256', 'quickxor', 'original_name', 'chat', 'sender', 'sent', 'caption',
            'code', 'number', 'own_number', 'transaction_name', 'document', 'title_key', 'filed_name', 'folder',
-           'web_url', 'duplicate_of', 'version_of', 'reason', 'fields')
+           'web_url', 'duplicate_of', 'version_of', 'reason', 'fields',
+           'account')      # whose WhatsApp it came through (30 Nov 2026): kept on intake_documents, never shown
 FIELD_KEYS = ('transaction', 'title', 'document_type', 'party', 'status', 'document_date', 'confidence', 'note')
 
 # Only these are the intake's business: filed, confirmed uploaded (a web_url), and a transaction's

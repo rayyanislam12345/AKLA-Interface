@@ -380,6 +380,7 @@ def _describe(run, frow):
         'source': frow.get('source') or 'whatsapp', 'chat': frow.get('chat'), 'mailbox': frow.get('mailbox'),
         'direction': frow.get('direction'), 'sender': (who['full'] or who['name']) or None, 'sender_id': who['id'],
         'sent_at': _sent_iso(frow), 'caption': frow.get('caption'),
+        **({'account': frow['account']} if frow.get('account') else {}),
     }
 
 
