@@ -49,7 +49,10 @@ def main(argv=None):
     p = sub.add_parser('mail', help='read the firm mailboxes (off until the owner grants the consent and turns it on)')
     p.add_argument('--mailbox', action='append', help='read this address instead of the list in the settings (repeatable)')
     p.add_argument('--limit', type=int, help='the most messages this run handles')
-    p.add_argument('--since', type=date.fromisoformat, help='with --dry-run: preview mail received on or after YYYY-MM-DD')
+    p.add_argument('--since', type=date.fromisoformat, help='with --dry-run: preview mail received on or after YYYY-MM-DD; '
+                   'with --backfill: the first day to read')
+    p.add_argument('--until', type=date.fromisoformat, help='with --backfill: read mail received before this day')
+    p.add_argument('--backfill', action='store_true', help='a one-off read of --since to --until; leaves the live cursors alone')
     p.add_argument('--dir', help='an offline try: a folder of .json files, each one message as Graph returns it')
     p.add_argument('--rules-only', action='store_true', help='with --dir: only show what the rules would withhold, drop or read')
     p.add_argument('--write', action='store_true', help='with --dir: really act on the sample messages (default is a dry run)')
@@ -60,6 +63,11 @@ def main(argv=None):
     what.add_argument('--plan', metavar='FILE', help='ask Claude and write the proposals to FILE (changes nothing)')
     what.add_argument('--apply', metavar='FILE', help='carry out the entries FILE marks "approve": true')
     p.add_argument('--project', help='with --plan: only the projects whose client or name contains this')
+
+    p = sub.add_parser('chats', help='the work updates in the WhatsApp groups\' chat text, a day at a time, onto the rows')
+    p.add_argument('--since', type=date.fromisoformat, help='only days on or after YYYY-MM-DD')
+    p.add_argument('--limit', type=int, help='the most group-days this run reads')
+    p.add_argument('--dry-run', action='store_true', help='ask Claude and say what it would add; change nothing')
 
     p = sub.add_parser('repeats', help='hide repeated agenda lines and replaced agenda versions already on the sheet; fix agenda dates')
     p.add_argument('--dry-run', action='store_true', help='count what would change; change nothing')
@@ -109,9 +117,16 @@ def main(argv=None):
                                      dry_run=not args.write or db.dry_run, rules_only=args.rules_only, limit=args.limit)
             else:
                 since = datetime.combine(args.since, datetime.min.time(), tzinfo=timezone.utc) if args.since else None
-                run_mail(db, mailboxes=args.mailbox or None, dry_run=db.dry_run, limit=args.limit, since=since)
+                until = datetime.combine(args.until, datetime.min.time(), tzinfo=timezone.utc) if args.until else None
+                run_mail(db, mailboxes=args.mailbox or None, dry_run=db.dry_run, limit=args.limit, since=since,
+                         until=until, backfill=args.backfill)
         elif args.command == 'rows':
             _rows(db, args)
+        elif args.command == 'chats':
+            from .chats import run_chats
+            summary = run_chats(db, dry_run=db.dry_run, since=args.since, limit=args.limit)
+            if (summary or {}).get('error'):
+                sys.exit(1)
         elif args.command == 'repeats':
             from .repeats import tidy
             log('repeats: %s', tidy(db, dry_run=db.dry_run))
@@ -191,7 +206,7 @@ def _status(db):
     # The documents and mail runs come round every ten minutes, so the newest ten runs
     # would all be theirs: show the last run of each kind instead.
     print('Last run of each kind:')
-    for kind in ('load', 'agendas', 'sheet_sync', 'documents', 'mail', 'projects', 'tray'):
+    for kind in ('load', 'agendas', 'sheet_sync', 'documents', 'mail', 'projects', 'tray', 'chats'):
         for r in db.select('intake_runs', {'kind': f'eq.{kind}'}, 'kind,started_at,finished_at,ok,summary,error',
                            order='started_at.desc', limit=1):
             s = r.get('summary') or {}
@@ -214,7 +229,7 @@ def _status(db):
     print(f"  the Hub Intake account: {'there' if _intake_user(db) else 'MISSING (nothing can be filed; run deploy/make_intake_user.py)'}")
     for key in ('auto_create_rows', 'sheet_sync', 'stale_after_days', 'file_documents', 'documents_move_rows',
                 'documents_set_status', 'auto_create_projects', 'mail_enabled', 'mail_mailboxes',
-                'ai_sort_rows', 'tray_helper_enabled', 'tray_helper_max', 'ai_model'):
+                'ai_sort_rows', 'tray_helper_enabled', 'tray_helper_max', 'ai_model', 'chats_enabled'):
         print(f'  setting {key} = {db.setting(key)}')
 
 

@@ -26,7 +26,7 @@ echo "Deploying intake-service to $HOST:$DEST"
 COPYFILE_DISABLE=1 tar czf /tmp/intake-service.tgz -C "$HERE" intake config deploy requirements.txt README.md
 scp -q -i "$KEY" /tmp/intake-service.tgz "$HOST:/tmp/"
 
-TIMERS="intake-agendas.timer intake-documents.timer intake-mail.timer intake-tray.timer"
+TIMERS="intake-agendas.timer intake-documents.timer intake-mail.timer intake-tray.timer intake-chats.timer"
 case " $* " in *" --with-sheet-sync "*) TIMERS="$TIMERS intake-sheet-sync.timer" ;; esac
 
 ssh -i "$KEY" "$HOST" "set -euo pipefail
@@ -35,7 +35,7 @@ ssh -i "$KEY" "$HOST" "set -euo pipefail
   [ -x venv/bin/python ] || /usr/bin/python3.11 -m venv venv
   venv/bin/pip install -q --upgrade pip && venv/bin/pip install -q -r requirements.txt
   sudo cp deploy/intake@.service deploy/intake-*.timer /etc/systemd/system/
-  for cmd in sheet-sync documents mail tray; do
+  for cmd in sheet-sync documents mail tray chats; do
     sudo mkdir -p /etc/systemd/system/intake@\$cmd.service.d
     sudo cp deploy/intake@\$cmd.service.d/override.conf /etc/systemd/system/intake@\$cmd.service.d/
   done

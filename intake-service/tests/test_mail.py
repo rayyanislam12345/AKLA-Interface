@@ -268,6 +268,16 @@ class CursorTest(unittest.TestCase):
         summary, _ = run(db, graph, FakeClassifier(read()), dry_run=True, since=datetime(2026, 11, 15, tzinfo=timezone.utc))
         self.assertEqual((summary['seen'], summary['acted'], db.writes), (1, 1, []))
 
+    def test_a_backfill_writes_but_leaves_every_cursor_where_it_was(self):
+        graph = FakeGraph()
+        graph.put(A, 'inbox', node('m0', receivedDateTime='2026-11-10T08:00:00Z'), node('m1', receivedDateTime='2026-11-28T08:00:00Z'))
+        db = new_db()
+        before = link(db, A, 'inbox')
+        summary, _ = run(db, graph, FakeClassifier(read()), since=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                         until=datetime(2026, 11, 25, tzinfo=timezone.utc), backfill=True)
+        self.assertEqual((summary['seen'], summary['acted'], summary['cursors_saved']), (1, 1, 0))
+        self.assertEqual(link(db, A, 'inbox'), before)
+
 
 class MailboxesTest(unittest.TestCase):
     def test_one_mailbox_without_permission_does_not_stop_the_next(self):

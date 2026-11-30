@@ -51,7 +51,8 @@ def _matcher(db):
     return ready_matcher(db)
 
 
-def run_mail(db, mailboxes=None, dry_run=False, graph=None, classifier=None, limit=None, matcher=None, since=None):
+def run_mail(db, mailboxes=None, dry_run=False, graph=None, classifier=None, limit=None, matcher=None, since=None,
+             until=None, backfill=False):
     """Reads every listed mailbox once and returns the summary.
 
     mailboxes   addresses to read instead of intake_settings.mail_mailboxes
@@ -60,6 +61,9 @@ def run_mail(db, mailboxes=None, dry_run=False, graph=None, classifier=None, lim
     classifier  callable (message, hints) -> (result or None, usd) (default: classify.Classifier(matcher))
     limit       stop after handling this many messages (the rest are read next run)
     since       dry run only: read mail received from this time on, whatever the stored cursor says
+    backfill    with since (and until): a one-off read of mail received in that window, for the weeks before
+                mail was read (30 Nov 2026). It writes as a normal run does but never touches the saved place in
+                any folder, so the ten-minute runs carry on exactly where they were; mail already read is skipped.
     """
     summary = new_summary(dry_run)
     if not db.setting('mail_enabled', False):
@@ -72,7 +76,9 @@ def run_mail(db, mailboxes=None, dry_run=False, graph=None, classifier=None, lim
     if not boxes:
         log('mail: no mailboxes to read (mail_mailboxes is empty).')
         return summary
-    if since is not None and not dry_run:
+    if backfill and since is None:
+        raise ValueError('a backfill needs a start (since)')
+    if since is not None and not dry_run and not backfill:
         warn('mail: --since is for dry runs only; ignored')
         since = None
     if graph is None and not config.has_graph():
@@ -82,6 +88,7 @@ def run_mail(db, mailboxes=None, dry_run=False, graph=None, classifier=None, lim
         return summary
 
     run = _Run(db, dry_run, summary, limit)
+    run.backfill, run.until = backfill, until
     try:
         matcher = matcher or _matcher(db)
         run.context = (matcher, hub.load_rows(db), hub.People(db), messages.load_settings(db))
@@ -185,6 +192,8 @@ class _Run:
         self.context = None
         self.classifier = None
         self.run_id = None
+        self.backfill = False
+        self.until = None
 
     def begin(self):
         """Opens the run record the first time there is something to record (never on a dry run)."""
@@ -264,6 +273,8 @@ def _read_folder(run, graph, box, folder, since):
 
     # Delta also reports old mail that was merely touched (marked read, moved): never read those.
     items = [i for i in items if baseline is None or i['received'] is None or i['received'] >= baseline]
+    if run.until is not None:
+        items = [i for i in items if i['received'] is None or i['received'] < run.until]
     items.sort(key=lambda i: i['received'] or now)
     summary['seen'] += len(items)
 
@@ -301,7 +312,7 @@ def _read_folder(run, graph, box, folder, since):
 
     if not done:
         summary['unfinished'].append(f'{box}/{folder}')
-    elif new_link and not run.dry_run:
+    elif new_link and not run.dry_run and not run.backfill:
         mb.save_state(db, box, folder, new_link, (baseline or now).isoformat())
         summary['cursors_saved'] += 1
 

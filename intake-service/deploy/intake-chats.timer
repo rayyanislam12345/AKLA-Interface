@@ -1,0 +1,12 @@
+[Unit]
+Description=WhatsApp chat text into the Transactions rows, once a day for the day before
+
+[Timer]
+# 00:45 UTC (05:45 in Pakistan): the day before has ended, and it is done before the agendas (02:30).
+OnCalendar=*-*-* 00:45:00
+Unit=intake@chats.service
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

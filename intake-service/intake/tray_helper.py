@@ -276,7 +276,8 @@ def _row_item(run, item):
                        'new_name': p['new_name'] or None, 'confidence': p['confidence']} for p in parts]
         return _skip(run, item, why, suggestion)
 
-    source = 'email' if email else 'agenda'
+    # an update from a WhatsApp group waits as an email would, but its line is from WhatsApp
+    source = (payload.get('via') if payload.get('via') in SOURCES else 'email') if email else 'agenda'
     person = payload.get('person') or ''
     person_id = None if email else payload.get('person_id')
     ref = payload.get('message_key') if email else payload.get('file')
