@@ -119,6 +119,8 @@ def tray_db(*items, **more):
     return db
 
 
+KEEP = {'project': 'P1', 'confidence': 'medium', 'why': 'as filed'}     # the project check: no change
+
 AGENDA_ITEM = {'person': 'Test Person', 'person_id': 'u-test', 'transaction': 'ADB – M6', 'code': 'ADB',
                'deliverable': '(a) The Finalised RFP; (b) The Term Sheet', 'scope': 'RFP and term sheet work.',
                'file': 'Daily Agenda - Test Person [November 11, 2026].docx', 'date': '2026-11-11', 'transaction_known': True}
@@ -148,7 +150,7 @@ class TrayHelperTest(unittest.TestCase):
 
     def test_one_unsure_part_leaves_the_whole_question_with_a_note(self):
         db = tray_db(('agenda_line_unsure', AGENDA_ITEM, {'row_id': 'r2'}))
-        judge = FakeJudge({'parts': [part('RFP work.', 'R2'), part('Term sheet work.', 'R1', 'medium')]})
+        judge = FakeJudge({'parts': [part('RFP work.', 'R2'), part('Term sheet work.', 'R1', 'low')]})
         summary = tray_helper.run_tray(db, judge=judge)
         self.assertEqual((summary['answered'], summary['skipped']), (0, 1))
         item = db.rows('intake_tray')[0]
@@ -171,7 +173,7 @@ class TrayHelperTest(unittest.TestCase):
         email = {'person': 'someone@client.example', 'subject': 'FW: Letter', 'scope': 'Forwards the letter.', 'via': 'email',
                  'matter_id': 'm-1', 'date': '2026-11-27T05:53:12+00:00', 'message_key': '<k@x>', 'transaction': 'ADB – M6'}
         db = tray_db(('message_unsure', email, {'row_id': 'r4'}))
-        summary = tray_helper.run_tray(db, judge=FakeJudge({'parts': []}))
+        summary = tray_helper.run_tray(db, judge=FakeJudge(KEEP, {'parts': []}))
         self.assertEqual(summary['set_aside'], 1)
         self.assertEqual(db.rows('intake_tray')[0]['status'], 'dropped')
         self.assertEqual(db.rows('intake_actions')[0]['detail']['set_aside'], True)
@@ -290,10 +292,46 @@ class EmailNewRowTest(unittest.TestCase):
         email = {'person': 'gc@client.example', 'subject': 'Escrow draft', 'ask': 'The client asks for the escrow draft by Friday.',
                  'via': 'email', 'matter_id': 'm-1', 'date': '2026-11-30T05:10:39+00:00', 'message_key': '<k@x>', 'transaction': 'ADB – M6'}
         db = tray_db(('message_unsure', email, {}))
-        summary = tray_helper.run_tray(db, judge=FakeJudge({'parts': [part('Escrow draft asked for.', 'NEW', new='Escrow Agreement')]}))
+        summary = tray_helper.run_tray(db, judge=FakeJudge(KEEP, {'parts': [part('Escrow draft asked for.', 'NEW', new='Escrow Agreement')]}))
         self.assertEqual((summary['answered'], summary['rows_created']), (1, 1))
         new = db.rows('transaction_rows', deliverable='Escrow Agreement')[0]
         self.assertEqual((new['team'], new['currently_with'], new['updated_source']), ([], None, 'email'))
         made = db.rows('intake_actions', kind='row_created')[0]
         self.assertEqual(made['source'], 'email')
         self.assertEqual(db.rows('transaction_updates', row_id=new['id'])[0]['body'], 'The client asks for the escrow draft by Friday.')
+
+
+class EmailProjectCheckTest(unittest.TestCase):
+    EMAIL = {'person': 'kiran@adb.example', 'subject': 'M6 Concession Agreement comments', 'ask': 'Comments on the CA.',
+             'via': 'email', 'matter_id': 'm-wrong', 'date': '2026-11-30T05:10:39+00:00', 'message_key': '<k@x>', 'transaction': 'SKIM'}
+
+    def db(self):
+        return tray_db(('message_unsure', dict(self.EMAIL), {}),
+                       matters=[{'id': 'm-1', 'name': 'M6 Motorway', 'code': 'ADB', 'status': 'active', 'client_id': None},
+                                {'id': 'm-wrong', 'name': 'Sialkot Kharian', 'code': 'SKM', 'status': 'active', 'client_id': None}],
+                       project_names=[])
+
+    def test_an_email_filed_under_the_wrong_project_is_moved_and_placed_there(self):
+        db = self.db()
+        judge = FakeJudge({'project': 'P1', 'confidence': 'high', 'why': 'it is the M6 CA'},
+                          {'parts': [part('CA comments.', 'R4', 'medium')]})
+        summary = tray_helper.run_tray(db, judge=judge)
+        self.assertEqual(summary['answered'], 1)
+        item = db.rows('intake_tray')[0]
+        self.assertEqual((item['payload']['matter_id'], item['payload']['was_matter_id']), ('m-1', 'm-wrong'))
+        self.assertEqual(db.rows('transaction_updates')[0]['row_id'], 'r4')       # a medium answer is acted on here
+
+    def test_an_email_about_no_project_is_set_aside(self):
+        db = self.db()
+        summary = tray_helper.run_tray(db, judge=FakeJudge({'project': 'NONE', 'confidence': 'high', 'why': 'an invoice'}))
+        self.assertEqual(summary['set_aside'], 1)
+
+    def test_an_email_on_a_project_with_no_rows_can_start_its_first_row(self):
+        db = self.db()
+        db.tables['transaction_rows'] = []
+        judge = FakeJudge(KEEP, {'parts': [part('Form-10 drafts.', 'NEW', 'high', new='Form-10')]})
+        db.tables['intake_tray'][0]['payload']['matter_id'] = 'm-1'
+        summary = tray_helper.run_tray(db, judge=judge)
+        self.assertEqual(summary['rows_created'], 1)
+        new = db.rows('transaction_rows')[0]
+        self.assertEqual((new['deliverable'], new['project'], new['matter_id'], new['team']), ('Form-10', 'M6 Motorway', 'm-1', []))
