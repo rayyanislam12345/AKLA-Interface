@@ -99,7 +99,9 @@ class FakeDb:
             elif cond == 'not.is.null':
                 ok = value is not None
             elif cond.startswith('eq.'):
-                ok = value is not None and str(value) == cond[3:]
+                ok = value is not None and (str(value).lower() if isinstance(value, bool) else str(value)) == cond[3:]
+            elif cond.startswith('gte.'):
+                ok = value is not None and str(value) >= cond[4:]
             elif cond.startswith('lt.'):
                 ok = value is not None and str(value) < cond[3:]
             elif cond.startswith('like.'):

@@ -64,6 +64,9 @@ def main(argv=None):
     what.add_argument('--apply', metavar='FILE', help='carry out the entries FILE marks "approve": true')
     p.add_argument('--project', help='with --plan: only the projects whose client or name contains this')
 
+    p = sub.add_parser('watch', help='the hourly check that every part is still running; problems show on the Transactions page')
+    p.add_argument('--dry-run', action='store_true', help='say what it finds; record nothing')
+
     p = sub.add_parser('chats', help='the work updates in the WhatsApp groups\' chat text, a day at a time, onto the rows')
     p.add_argument('--since', type=date.fromisoformat, help='only days on or after YYYY-MM-DD')
     p.add_argument('--limit', type=int, help='the most group-days this run reads')
@@ -122,6 +125,9 @@ def main(argv=None):
                          until=until, backfill=args.backfill)
         elif args.command == 'rows':
             _rows(db, args)
+        elif args.command == 'watch':
+            from .watch import run_watch
+            run_watch(db, dry_run=db.dry_run)
         elif args.command == 'chats':
             from .chats import run_chats
             summary = run_chats(db, dry_run=db.dry_run, since=args.since, limit=args.limit)

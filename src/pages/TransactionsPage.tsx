@@ -9,6 +9,7 @@ import { TransactionStatusDot } from "@/components/TransactionStatusBadge";
 import { TransactionRowSheet } from "@/components/TransactionRowSheet";
 import { TimelineDialog } from "@/components/TransactionTimeline";
 import { NewTransactionRowDialog } from "@/components/NewTransactionRowDialog";
+import { IntakeHealthStrip } from "@/components/IntakeHealthStrip";
 import { useStaleAfterDays, useTransactionRows, useTrayCount, type TransactionRow } from "@/hooks/useTransactions";
 import { useArrivedTodayCount } from "@/hooks/useIntake";
 import { cn } from "@/lib/utils";
@@ -195,6 +196,8 @@ export default function TransactionsPage() {
           </Button>
         </div>
       </div>
+
+      <IntakeHealthStrip />
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-1">

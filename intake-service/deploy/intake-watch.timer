@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly check that every part of the intake is still running
+
+[Timer]
+OnCalendar=*:40
+Unit=intake@watch.service
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

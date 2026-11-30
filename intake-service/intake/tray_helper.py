@@ -269,7 +269,9 @@ def _row_item(run, item):
         if email:
             return _set_aside(run, item, 'the email says nothing about the work to put on a row')
         return _skip(run, item, 'no document could be told from the line')
-    unsure = [p for p in parts if p['confidence'] not in ROW_SURE or not (p['row'] or p['new_name'])]
+    # a "likely" answer may add an update to an existing deliverable; a new deliverable needs a sure one (audit, 30 Nov)
+    unsure = [p for p in parts if p['confidence'] not in ROW_SURE or not (p['row'] or p['new_name'])
+              or (p['new_name'] and not p['row'] and p['confidence'] != 'high')]
     if unsure:
         why = '; '.join(f"{p['document'] or 'a part'}: {p['why'] or p['confidence']}" for p in unsure)
         suggestion = [{'document': p['document'], 'row': p['row']['deliverable'] if p['row'] else None,
@@ -309,7 +311,8 @@ def _row_item(run, item):
     _answered(run, item, source, f"Needs a look: {what} put on {', '.join(placed)}",
               {'rows': [p['row']['id'] if p['row'] else None for p in parts], 'group_id': group},
               group, matter_id=payload.get('matter_id') or (rows[0].get('matter_id') if rows else None),
-              why='; '.join(p['why'] for p in parts if p['why']))
+              why='; '.join(p['why'] for p in parts if p['why']),
+              confidence=min((p['confidence'] for p in parts), key=('low', 'medium', 'high').index))
 
 
 def _who(person):
@@ -464,15 +467,16 @@ def _document_item(run, item):
 # Writing the answer down
 # ---------------------------------------------------------------------------
 
-def _answered(run, item, source, summary, resolution, group, matter_id=None, why=''):
+def _answered(run, item, source, summary, resolution, group, matter_id=None, why='', confidence='high'):
     run.summary['answered'] += 1
     run.summary['answers'].append({'kind': item['kind'], 'said': summary[:200]})
     log('  answered %s: %s%s', item['kind'], summary, f' ({why})' if why else '')
     actions.record(run.db, 'tray_answered', source, summary, group_id=group, matter_id=matter_id,
-                   detail={'tray_id': item['id'], 'tray_kind': item['kind'], 'why': why, 'by': HELPER})
+                   detail={'tray_id': item['id'], 'tray_kind': item['kind'], 'why': why, 'by': HELPER,
+                           'confidence': confidence, 'model': getattr(run.judge, 'model', None)})
     run.db.patch('intake_tray', {'id': f"eq.{item['id']}"},
                  {'status': 'accepted', 'resolved_at': hub.now_iso(),
-                  'resolution': dict(resolution, by=HELPER, why=why)})
+                  'resolution': dict(resolution, by=HELPER, why=why, confidence=confidence)})
 
 
 def _set_aside(run, item, why, source=None, summary=None):
