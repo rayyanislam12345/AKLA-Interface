@@ -338,13 +338,11 @@ class EmailProjectCheckTest(unittest.TestCase):
 
 
 class LikelyAnswersTest(unittest.TestCase):
-    def test_a_likely_answer_adds_an_update_but_never_a_new_deliverable_and_the_confidence_is_kept(self):
+    def test_a_likely_answer_may_start_a_new_deliverable_and_the_confidence_is_kept(self):
         db = tray_db(('agenda_line_unsure', AGENDA_ITEM, {'row_id': 'r2'}))
         tray_helper.run_tray(db, judge=FakeJudge({'parts': [part('RFP work.', 'NEW', 'medium', new='Request for Proposal')]}))
-        self.assertEqual(db.rows('intake_tray')[0]['status'], 'open')
-        self.assertEqual([r for r in db.rows('transaction_rows') if r['deliverable'] == 'Request for Proposal'], [])
-        db = tray_db(('agenda_line_unsure', AGENDA_ITEM, {'row_id': 'r2'}))
-        tray_helper.run_tray(db, judge=FakeJudge({'parts': [part('RFP work.', 'R2', 'medium')]}))
+        self.assertEqual(db.rows('intake_tray')[0]['status'], 'accepted')
+        self.assertEqual(len([r for r in db.rows('transaction_rows') if r['deliverable'] == 'Request for Proposal']), 1)
         answered = next(a for a in db.rows('intake_actions') if a['kind'] == 'tray_answered')
         self.assertEqual(answered['detail']['confidence'], 'medium')
         self.assertEqual(db.rows('intake_tray')[0]['resolution']['confidence'], 'medium')

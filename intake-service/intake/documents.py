@@ -982,11 +982,34 @@ def _judged_row(run, frow, who, candidates, arrived):
             'deliverable': frow.get('title') or arrived,
             'ask': f"{(frow.get('doc_status') or 'Document').strip()} of {frow.get('title') or arrived} "
                    f"({'sent by the firm' if who.get('firm') else 'received from outside the firm'})"}
-    parts = rowsort.sort_line(judge, line, candidates, run.row_updates(candidates), allow_new=False)
-    if not parts or len(parts) != 1:
+    allow_new = _on(run.db.setting('auto_create_rows', False))
+    parts = rowsort.sort_line(judge, line, candidates, run.row_updates(candidates), allow_new=allow_new)
+    if not parts or len(parts) != 1 or parts[0]['confidence'] != 'high':
         return None
     part = parts[0]
-    return part['row'] if part['row'] is not None and part['confidence'] == 'high' else None
+    if part['row'] is not None:
+        return part['row']
+    if part['new_name']:
+        # no row is this document: it starts its own deliverable (Rayyan, 30 Nov 2026)
+        return _start_row(run.db, run.rows(), candidates[0], part['new_name'], frow.get('source'), f"filer:{frow['id']}", who)
+    return None
+
+
+def _start_row(db, rows, like, name, source, ref, who):
+    """A new deliverable on the same project as `like`, started by a filed document; logged, so it can be undone."""
+    source = source if source in actions.SOURCES else 'whatsapp'
+    person = who.get('full') if who.get('firm') else None
+    created = db.insert('transaction_rows', {
+        'sort_order': max((r.get('sort_order') or 0 for r in rows), default=0) + 1, 'client': like.get('client'),
+        'project': like.get('project'), 'deliverable': name, 'team': [person] if person else [], 'currently_with': person,
+        'status': 'In Progress', 'matter_id': like.get('matter_id'), 'updated_source': source})[0]
+    created = dict(created, archived_at=None)
+    rows.append(created)
+    actions.record(db, 'row_created', source, f'{name} \u00b7 new row', source_ref=ref,
+                   detail={'via': source, 'from': who.get('full') or who.get('name'), 'client': like.get('client'),
+                           'project': like.get('project'), 'by': 'a filed document'},
+                   matter_id=like.get('matter_id'), row_id=created['id'])
+    return created
 
 
 def row_line(status_word, who, source, chat, file_name):
@@ -1086,9 +1109,14 @@ def place_filed(db, limit=None, dry_run=False, matcher=None, judge=None):
                         'deliverable': d.get('title') or arrived,
                         'ask': f"{(d.get('doc_status') or 'Document').strip()} of {d.get('title') or arrived} "
                                f"({'sent by the firm' if who['firm'] else 'received from outside the firm'})"}
-                parts = rowsort.sort_line(judge, line, candidates, updates(candidates), allow_new=False)
-                if parts and len(parts) == 1 and parts[0]['row'] is not None and parts[0]['confidence'] == 'high':
-                    row = parts[0]['row']
+                parts = rowsort.sort_line(judge, line, candidates, updates(candidates),
+                                          allow_new=_on(db.setting('auto_create_rows', False)))
+                if parts and len(parts) == 1 and parts[0]['confidence'] == 'high':
+                    if parts[0]['row'] is not None:
+                        row = parts[0]['row']
+                    elif parts[0]['new_name'] and not dry_run:
+                        row = _start_row(db, rows, candidates[0], parts[0]['new_name'], d.get('source'), f"filer:{d['filer_id']}", who)
+                        summary['rows_created'] = summary.get('rows_created', 0) + 1
         if row is None:
             summary['left'] += 1
             continue

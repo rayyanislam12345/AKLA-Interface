@@ -269,9 +269,9 @@ def _row_item(run, item):
         if email:
             return _set_aside(run, item, 'the email says nothing about the work to put on a row')
         return _skip(run, item, 'no document could be told from the line')
-    # a "likely" answer may add an update to an existing deliverable; a new deliverable needs a sure one (audit, 30 Nov)
-    unsure = [p for p in parts if p['confidence'] not in ROW_SURE or not (p['row'] or p['new_name'])
-              or (p['new_name'] and not p['row'] and p['confidence'] != 'high')]
+    # Rayyan, 30 Nov 2026: the helper is free to start a new deliverable (a likely answer is enough), so
+    # associates never add one by hand; how sure it was is recorded on the answer, and Undo takes it back.
+    unsure = [p for p in parts if p['confidence'] not in ROW_SURE or not (p['row'] or p['new_name'])]
     if unsure:
         why = '; '.join(f"{p['document'] or 'a part'}: {p['why'] or p['confidence']}" for p in unsure)
         suggestion = [{'document': p['document'], 'row': p['row']['deliverable'] if p['row'] else None,
