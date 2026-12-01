@@ -119,8 +119,6 @@ hub_clients:
     matter_id: ec4863c7-c818-45f1-b9cc-ef69523537ca
     aliases: [PTQ, KPQCP, PTQ Expressway, Port to Qayyumabad, Qayumabad, Qayyumabad, JN & Co, JN and Co,
               PTQ – Financing Workstream, PTQ – Corporate Matters Workstream, PTQ – Project Documents Workstream]
-    matter_rules:
-      - {contains: "Escrow", matter_id: eb364b66-f9c6-4770-bc0e-d502225d512b}
   - code: MEW
     pairs: [["JN & Co", "MEW"]]
     aliases: [MEW, Malir Expressway, MEW – RFID Amendments, RFID Amendments]

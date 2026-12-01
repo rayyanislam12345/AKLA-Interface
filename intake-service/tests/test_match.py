@@ -68,7 +68,7 @@ class MatcherTest(unittest.TestCase):
         self.assertEqual(self.m.grade(1.0, score), 'none')
 
     def test_matter_rules(self):
-        self.assertEqual(self.m.matter_for('JN & Co', 'PTQ Expressway', 'Escrow Agreement'), 'eb364b66-f9c6-4770-bc0e-d502225d512b')
+        self.assertEqual(self.m.matter_for('JN & Co', 'PTQ Expressway', 'Escrow Agreement'), 'ec4863c7-c818-45f1-b9cc-ef69523537ca')   # one PTQ project since 1 Dec 2026
         self.assertEqual(self.m.matter_for('JN & Co', 'PTQ Expressway', 'Price Escalation Agreement'), 'ec4863c7-c818-45f1-b9cc-ef69523537ca')
         self.assertEqual(self.m.matter_for('Asian Development Bank', 'M6 Motorway', 'PC Ordinance Second Amendment Bill'), 'a2e5c618-c049-457c-b46e-a27798566566')
         self.assertIsNone(self.m.matter_for('Zia Sb', 'CDA Waste Project', 'Risk Allocation Matrix'))
@@ -92,7 +92,8 @@ class MatcherTest(unittest.TestCase):
         entry = self.m.entry_for_code('ptq')
         self.assertEqual(entry['code'], 'PTQ')
         self.assertEqual(self.m.matter_for_code('PTQ'), 'ec4863c7-c818-45f1-b9cc-ef69523537ca')
-        self.assertEqual(self.m.matter_for_code('PTQ', 'Escrow Agreement (clean)'), 'eb364b66-f9c6-4770-bc0e-d502225d512b')
+        self.assertEqual(self.m.matter_for_code('PTQ', 'Escrow Agreement (clean)'), 'ec4863c7-c818-45f1-b9cc-ef69523537ca')
+        self.assertEqual(self.m.matter_for_code('ADB', 'PC Ordinance Second Amendment Bill'), 'a2e5c618-c049-457c-b46e-a27798566566')
         self.assertIsNone(self.m.matter_for_code('MEW'))               # a sheet transaction with no Hub project
         self.assertIsNone(self.m.entry_for_code('NOPE'))
         self.assertIsNone(self.m.matter_for_code('NOPE', 'anything'))
