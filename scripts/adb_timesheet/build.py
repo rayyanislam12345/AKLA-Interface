@@ -154,7 +154,7 @@ def render(draft, sample, out):
         bill += amount
         values = [str(i), f"{date.fromisoformat(e['date']):%B %d, %Y}", name, role or '[designation]',
                   e.get('text') or e.get('narrative') or '', f"{float(e['hours']):.1f}" if float(e['hours']) * 2 % 1 == 0 else f"{float(e['hours']):g}",
-                  f'USD {rate}/hr' if rate else '[rate]', f'USD {amount:,.0f}' if rate else '[rate]']
+                  f'USD {rate}/hr' if rate else '[rate]', (f'USD {amount:,.0f}' if amount == int(amount) else f'USD {amount:,.2f}') if rate else '[rate]']
         for cell, value in zip(_cells(row), values):
             _set(cell, value)
     people = []
@@ -166,7 +166,7 @@ def render(draft, sample, out):
     label = 'Total Billable Hours Of ' + (', '.join(people[:-1]) + ' & ' + people[-1] if len(people) > 1 else (people or [''])[0])
     cells = _cells(total)
     _set(cells[0], label)
-    _set(cells[1], f'{hours:.1f}')
+    _set(cells[1], f'{hours:.1f}' if round(hours * 10) == round(hours * 10, 6) else f'{hours:.2f}')
     _set(cells[2], f'USD {bill:,.0f}')
     doc.save(out)
     return {'rows': len(entries), 'hours': hours, 'bill': bill, 'no_rate': sorted(missing)}
