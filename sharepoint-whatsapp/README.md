@@ -40,6 +40,7 @@ These are set in `bot.js`, `LIMITS`:
 - 30 requests per person per day.
 - One search at a time per person, and two at once across everyone.
 - A message older than ten minutes is not answered, so a restart does not reply to a backlog.
+- If the WhatsApp link hangs while starting, or stays disconnected, the service restarts itself (`watchdog.js`): after 3 minutes the first time, then 6, 12, 24 and 30 minutes if restarts are not helping, and back to 3 once it has linked. A link waiting for its QR to be scanned is left alone. The log says `watchdog: ... restarting the service`.
 
 ## Record
 

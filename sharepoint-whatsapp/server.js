@@ -31,6 +31,7 @@ import { createMail } from "../chat-service/mailGraph.js";
 import { findEmails } from "../chat-service/mailSearch.js";
 import { createBot } from "./bot.js";
 import { createPeople, phoneDigits } from "./people.js";
+import { createWatchdog } from "./watchdog.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.BOT_PORT || "3792", 10);
@@ -356,6 +357,19 @@ process.on("unhandledRejection", (err) => console.error("[finder] unhandled reje
 process.on("uncaughtException", (err) => console.error("[finder] uncaught exception:", err?.stack || err));
 
 await mkdir(AUTH_DIR, { recursive: true });
+// Restarts the service when the link hangs unlinked (see watchdog.js).
+createWatchdog({
+  file: join(STATE_DIR, "watchdog.json"),
+  status,
+  log,
+  restart: () => {
+    const current = client;
+    client = null;
+    // Give the browser a moment to close, then end either way: systemd starts the service again.
+    Promise.race([current ? current.close().catch(() => {}) : null, new Promise((r) => setTimeout(r, 8000))]).finally(() => process.exit(1));
+  },
+});
+
 server.listen(PORT, "127.0.0.1", () => {
   log(`listening on http://127.0.0.1:${PORT} (session '${SESSION}'); ${people.owners().length} owner(s), ${people.list().length} on the list`);
   if (!people.owners().length) log("no OWNER_NUMBERS set: nobody can add people until one is");
