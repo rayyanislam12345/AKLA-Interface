@@ -49,6 +49,24 @@ class ChatsTest(unittest.TestCase):
         self.assertEqual(again.prompts, [])                                     # read once
         self.assertIn('M1 11:10', judge.prompts[0])                             # Pakistan time
 
+    def test_a_one_liner_is_shown_with_the_file_posted_before_it_and_yesterdays_tail(self):
+        self.db.tables['intake_documents'] = [
+            {'id': 'd1', 'source': 'whatsapp', 'chat': 'AKLA TEAM - OFFICE', 'sender': 'Usama Siddiqui', 'caption': None,
+             'sent_at': '2026-11-01T06:09:00+00:00', 'filed_name': 'ADB-A9 - Concession Agreement [AKLA][Clean][November 01, 2026].docx'},
+            {'id': 'd2', 'source': 'whatsapp', 'chat': 'Another group', 'sender': 'Usama Siddiqui', 'caption': None,
+             'sent_at': '2026-11-01T06:09:30+00:00', 'filed_name': 'PTQ-A1 - Escrow Agreement.docx'}]
+        self.db.tables['intake_chat_days'].append({'chat': 'AKLA TEAM - OFFICE', 'day': '2026-10-31'})
+        self.put(message(0, 'Boss wants the CA clean by tomorrow morning.', '2026-10-31T15:00:00Z', sender='Ahmed Yasin'),
+                 message(1, 'Sent to Boss', '2026-11-01T06:10:00Z'))
+        judge = FakeJudge({'updates': []})
+        self.run_with(judge)
+        prompt = judge.prompts[0]
+        self.assertIn('[FILE] 11:09 Usama Siddiqui posted: ADB-A9 - Concession Agreement', prompt)
+        self.assertNotIn('PTQ-A1', prompt)                                      # another group's file
+        self.assertLess(prompt.index('[FILE] 11:09'), prompt.index('M1 11:10'))  # in the order they were sent
+        self.assertIn('EARLIER', prompt)
+        self.assertIn('Boss wants the CA clean by tomorrow morning.', prompt)
+
     def test_a_private_message_never_reaches_claude_and_today_waits(self):
         self.put(message(1, 'Your salary slip and bonus for October are attached.', '2026-11-01T06:10:00Z'),
                  message(2, 'Drafting the escrow today.', '2026-11-02T06:10:00Z'))
