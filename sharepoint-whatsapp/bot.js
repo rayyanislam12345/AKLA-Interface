@@ -9,8 +9,8 @@
 
 export const LIMITS = {
   autoSend: 3,          // strong matches sent without being asked for
-  listed: 8,            // files named in the reply
-  pickAtOnce: 5,        // files one "send 1, 2 and 3" (or "all") may fetch
+  listed: 12,           // files named in the reply (all the search can report)
+  pickAtOnce: 12,       // files one "send 1, 2 and 3" (or "all") may fetch: the whole list
   perDay: 30,           // searches one person may run in a day
   atOnce: 2,            // searches running at the same moment, all people together
   rememberMs: 2 * 60 * 60 * 1000,   // how long "send 2" still refers to the last list

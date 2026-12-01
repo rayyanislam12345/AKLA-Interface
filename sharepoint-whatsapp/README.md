@@ -7,7 +7,7 @@ It is kept apart from the firm's other WhatsApp links on the server (the Filer's
 ## What a person sees
 
 - **Someone on the list** writes "our comments on the KPT direct agreement". The number replies "Looking through the Data Room…", then sends the list of files found, each with its folder and a line on why it fits. The strong matches (up to three) follow as documents.
-- **Picking from the list:** "2", "send 1 and 3" or "all" sends those files from their last list, five at most per message. The list is remembered for two hours.
+- **Picking from the list:** "2", "send 1 and 3" or "all" sends those files from their last list (up to 12, the whole list). The list is remembered for two hours.
 - **Files that cannot go as documents:** a file over 20 MB, or one that fails to download, is sent as its SharePoint link instead.
 - **Messages it handles specially:** "hi" or "help" gets the instructions. "Thanks" and "ok" get no reply. A voice note or picture gets "type the file you are looking for".
 - **Anyone not on the list** gets no reply at all, so a stranger learns nothing.

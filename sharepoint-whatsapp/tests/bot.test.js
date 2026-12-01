@@ -235,3 +235,13 @@ test('one search at a time per person, a daily limit, old messages ignored, and 
   await spDown.say(OWNER, 'the KPT direct agreement');
   assert.equal(spDown.sent.at(-1).text, 'SharePoint search is not switched on yet.');
 });
+
+test('"all" sends every file in the list, however many the search found', async () => {
+  const files = Array.from({ length: 9 }, (_, i) => file(`F${i + 1}`, `File ${i + 1}.docx`));
+  const { say, sent } = setUp({ found: files.map((f) => [f, 'possible', 'fits']) });
+  await say(OWNER, 'every ADB concession agreement');
+  assert.match(sent[1].text, /^Found 9 files\./);
+  await say(OWNER, 'send all');
+  assert.deepEqual(sent.slice(2).map((s) => s.file), files.map((f) => f.name));
+  assert.ok(!sent.some((s) => s.text?.startsWith('That was')));
+});
