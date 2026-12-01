@@ -145,7 +145,7 @@ def _header_map(cells):
     """Column index for each timesheet column, from the header texts."""
     cols = {}
     for i, c in enumerate(cells):
-        t = re.sub(r'[^a-z ]', '', c.lower())
+        t = re.sub(r'[^a-z ]', ' ', c.lower())      # a line break inside "AK / Billable Hours" is a space, not nothing
         t = re.sub(r'\s+', ' ', t).strip()
         if not t:
             continue
@@ -187,9 +187,10 @@ def _timesheet(xml):
                 continue
             hours = number(cells[cols['hours']]) if len(cells) > cols['hours'] else None
             billable = number(cells[cols['billable']]) if cols.get('billable') is not None and len(cells) > cols['billable'] else None
+            ak = number(cells[cols['ak_billable']]) if cols.get('ak_billable') is not None and len(cells) > cols['ak_billable'] else None
             row_date = parse_date(cells[cols['date']]) if cols.get('date') is not None and len(cells) > cols['date'] else None
             rows_out.append({'index': index, 'transaction': transaction.strip(), 'narrative': narrative.strip(),
-                             'hours': hours, 'billable': billable, 'date': row_date})
+                             'hours': hours, 'billable': billable, 'ak_billable': ak, 'date': row_date})
         return rows_out, warnings
     return rows_out, warnings
 

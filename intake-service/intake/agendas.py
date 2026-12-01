@@ -390,7 +390,7 @@ def _time_rows(db, agenda, rows, matcher, person, person_id, summary, proposed=N
         source_ref = f'{agenda["file_name"]}#{t["index"]}'
         suggestions.append({'person_id': person_id, 'person_name': person, 'work_date': date.isoformat(),
                             'transaction': t['transaction'], 'narrative': t['narrative'] or t['transaction'],
-                            'hours': t['hours'], 'billable_hours': t['billable'], 'row_id': row['id'] if row else None,
+                            'hours': t['hours'], 'billable_hours': t['billable'], 'ak_billable_hours': t.get('ak_billable'), 'row_id': row['id'] if row else None,
                             'matter_id': matter_id, 'source_ref': source_ref})
         count += 1
         if entry is None:

@@ -70,6 +70,20 @@ class AgendaParserTest(unittest.TestCase):
         self.assertEqual(a['time_rows'][0]['date'], date(2026, 10, 14))
         self.assertEqual(a['timesheet_date'], date(2026, 10, 14))
 
+    def test_ak_billable_hours_are_kept_apart_from_the_writers_own(self):
+        from intake.agenda import _header_map
+        cols = _header_map(['Sr. No.', 'Transaction', 'Matter &\nDescription', 'Hours', 'Billable Hours', 'AK\nBillable Hours'])
+        self.assertEqual((cols['hours'], cols['billable'], cols['ak_billable']), (3, 4, 5))   # the heading typed on two lines
+        paras = ['Daily Agenda', 'Date: October 15, 2026', 'Analyst: Test Person', 'Deliverables',
+                 'Transaction: MEW', 'Scope of Task: Finalise the letter.', 'Complete Deliverable: Letter.',
+                 'Day Deliverable: Letter.', 'Daily Timesheet']
+        rows = [['Sr. No.', 'Transaction', 'Matter & Description', 'Hours', 'Billable Hours', 'AK Billable Hours'],
+                ['', 'MEW', 'Revised the letter with Mr. Ali Asgher Khan.', '1.0', '0.5', '0.75'],
+                ['Total Hours', '1.0', '-', '-']]
+        path = write_docx(os.path.join(self.tmp, 'Daily Agenda - Test Person [October 15, 2026].docx'), paras, rows)
+        row = parse_agenda(path)['time_rows'][0]
+        self.assertEqual((row['hours'], row['billable'], row['ak_billable']), (1.0, 0.5, 0.75))
+
     def test_file_names(self):
         self.assertEqual(parse_file_name('Daily Agenda - Moiz Ali Khan [October 30, 2026].docx'), ('Moiz Ali Khan', date(2026, 10, 30), 'agenda'))
         self.assertEqual(parse_file_name('Daily Agenda - Haya Ansari[October 15, 2026].docx')[0], 'Haya Ansari')
