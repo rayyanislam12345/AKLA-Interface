@@ -35,16 +35,37 @@ function fakeOutlook(boxes, { message = {}, attachments = [] } = {}) {
   return { fetchImpl, calls };
 }
 
-test('the search as Outlook takes it: words, filters and dates, in one pair of quotes', () => {
+test('the search as Outlook takes it: words and filters joined with AND, in one pair of quotes', () => {
   assert.equal(buildMailQuery({ words: 'direct agreement' }), '"direct agreement"');
-  assert.equal(buildMailQuery({ words: '"direct agreement" KPT', from: 'usama', after: '2026-11-01', before: '2026-11-30', attachments: true }), '"\\"direct agreement\\" KPT from:usama received>=2026-11-01 received<=2026-11-30 hasattachments:true"');
+  // Without AND, Outlook silently ignores a date range: every part is joined with it.
+  assert.equal(buildMailQuery({ words: '"direct agreement" KPT', from: 'usama', after: '2026-11-01', before: '2026-11-30', attachments: true }), '"\\"direct agreement\\" KPT AND from:usama AND received>=2026-11-01 AND received<=2026-11-30 AND hasattachments:true"');
+  // Alternatives are bracketed so the filters apply to all of them.
+  assert.equal(buildMailQuery({ words: 'KPT OR karachi port', after: '2025-06-01' }), '"(KPT OR karachi port) AND received>=2025-06-01"');
   assert.equal(buildMailQuery({ words: '', to: 'Karachi Port Trust' }), '"to:(Karachi Port Trust)"');
-  // A name cannot end the search early or smuggle in a clause; an unclosed quote is dropped; bad dates are ignored.
+  assert.equal(buildMailQuery({ before: '2025-03-31' }), '"received<=2025-03-31"');
+  // A name cannot end the search early or smuggle in a clause; brackets in the words are dropped; an unclosed quote is dropped; bad dates are ignored.
   assert.equal(buildMailQuery({ from: 'x" OR "y' }), '"from:(x OR y)"');
+  assert.equal(buildMailQuery({ words: 'a) OR (b' }), '"(a OR b)"');
   assert.equal(buildMailQuery({ words: '"unclosed phrase', after: '2026-02-30', before: 'last week' }), '"unclosed phrase"');
   assert.equal(buildMailQuery({ words: '  ' }), null);
   assert.equal(searchDate('2026-1-5'), '2026-01-05');
   assert.equal(searchDate('5 Jan'), null);
+});
+
+test('how far back each mailbox goes is looked up once and kept', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(decodeURIComponent(url));
+    if (url.includes('login.microsoftonline.com')) return json({ access_token: 'tok', expires_in: 3600 });
+    if (url.includes('/users/left%40')) return json({ error: { code: 'MailboxNotEnabledForRESTAPI', message: 'no' } }, 404);
+    return json({ value: [{ receivedDateTime: url.includes('/users/ali%40') ? '2024-11-28T08:00:00Z' : '2025-06-25T00:00:00Z' }] });
+  };
+  const mail = createMail({ env: ENV, fetchImpl, listMailboxes: async () => BOXES });
+  assert.deepEqual(await mail.coverage(), { 'ali@akla.com.pk': '2024-11-28', 'usama@akla.com.pk': '2025-06-25', 'left@akla.com.pk': null });
+  assert.ok(calls.some((c) => c.includes('$orderby=receivedDateTime asc&$top=1')));
+  const before = calls.length;
+  await mail.coverage();
+  assert.equal(calls.length, before);
 });
 
 test('an email read whole is tidied, and a hit keeps who, when and where', () => {
@@ -65,7 +86,7 @@ test('a search covers every firm mailbox, shows each email once with every mailb
   const found = await mail.search({ words: 'direct agreement', from: 'usama' });
   assert.deepEqual(found.emails.map((e) => [e.id, e.mailboxes]), [['NEW', ['usama@akla.com.pk']], ['ali-copy', ['ali@akla.com.pk', 'usama@akla.com.pk']], ['OLD', ['ali@akla.com.pk']]]);
   assert.deepEqual([found.searched, found.unreadable], [2, ['Left Firm']]);
-  assert.ok(calls.some((c) => c.url.includes('$search="direct agreement from:usama"')));
+  assert.ok(calls.some((c) => c.url.includes('$search="direct agreement AND from:usama"')));
   // A Hub account with no mailbox is not asked again.
   const before = calls.filter((c) => c.url.includes('/users/left@')).length;
   await mail.search({ words: 'again' });
@@ -126,6 +147,7 @@ test('it searches with filters, reads what the preview does not settle, and repo
   const searched = [];
   const mail = {
     mailboxes: async () => [{ address: 'ali@akla.com.pk', name: 'Ali Khan' }, { address: 'usama@akla.com.pk', name: 'Usama' }],
+    coverage: async () => ({ 'ali@akla.com.pk': '2024-11-28', 'usama@akla.com.pk': null }),
     search: async (args) => { searched.push(args); return { emails: [email('M1'), email('M2', { internetMessageId: '<M2@akla>', subject: 'Invoice' })], searched: 2, unreadable: ['Left Firm'] }; },
     message: async () => ({ ...email('M1'), body: 'Dear KPT, attached is the signed direct agreement. Stamp duty was paid.', attachments: [{ name: 'Signed DA.pdf' }] }),
   };
@@ -137,7 +159,7 @@ test('it searches with filters, reads what the preview does not settle, and repo
   const steps = [];
   const result = await findEmails({ question: 'the email where usama sent KPT the signed DA', mail, anthropicJson, model: 'm', onStep: (s) => steps.push(s.text) });
 
-  assert.match(bodies[0].messages[0].content, /usama@akla.com.pk: Usama/);
+  assert.match(bodies[0].messages[0].content, /ali@akla.com.pk: Ali Khan \(email from 28 Nov 2024\)\nusama@akla.com.pk: Usama \(how far back is not known\)/);
   assert.match(bodies[0].messages[0].content, /^Today is \d{4}-\d{2}-\d{2}\./);
   assert.deepEqual(searched.map((a) => [a.words, a.from, a.to, a.after, a.attachments]), [['direct agreement', 'usama', undefined, undefined, true], ['', undefined, 'kpt.gov.pk', '2026-11-01', false]]);
   // Every result of a turn goes back in one message, the thinking block untouched.

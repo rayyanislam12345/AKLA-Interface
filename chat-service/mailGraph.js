@@ -46,11 +46,16 @@ const person = (value) => String(value ?? "").replace(/["\\()]/g, " ").replace(/
  * written), with the sender, recipient, dates and attachments as filters.
  * Returns null when there is nothing to search for. The whole of it goes in
  * one pair of quotes, so a quote inside is escaped.
+ *
+ * The parts are joined with AND: without it Outlook silently ignores a date
+ * range (tested on the firm's mailboxes, 1 Dec 2026). Words joined with OR
+ * are bracketed so the AND applies to all of them.
  */
 export function buildMailQuery({ words, from, to, after, before, attachments } = {}) {
-  const q = String(words ?? "").replace(/[“”]/g, '"').replace(/\\/g, " ").replace(/\s+/g, " ").trim();
+  let q = String(words ?? "").replace(/[“”]/g, '"').replace(/\\/g, " ").replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
+  if ((q.match(/"/g) ?? []).length % 2) q = q.replace(/"([^"]*)$/, "$1").trim();
   const parts = [];
-  if (q.replace(/["\s]/g, "")) parts.push((q.match(/"/g) ?? []).length % 2 ? q.replace(/"([^"]*)$/, "$1") : q);
+  if (q.replace(/["\s]/g, "")) parts.push(/\bOR\b/.test(q) ? `(${q})` : q);
   const f = person(from);
   const t = person(to);
   if (f) parts.push(/\s/.test(f) ? `from:(${f})` : `from:${f}`);
@@ -59,7 +64,7 @@ export function buildMailQuery({ words, from, to, after, before, attachments } =
   if (searchDate(before)) parts.push(`received<=${searchDate(before)}`);
   if (attachments) parts.push("hasattachments:true");
   if (!parts.length) return null;
-  return `"${parts.join(" ").replace(/"/g, '\\"')}"`;
+  return `"${parts.join(" AND ").replace(/"/g, '\\"')}"`;
 }
 
 const address = (r) => ({ name: r?.emailAddress?.name || null, address: lower(r?.emailAddress?.address) || null });
@@ -260,5 +265,32 @@ export function createMail({ env, listMailboxes, fetchImpl = fetch, log = () => 
     return { bytes, name, contentType: isEmail ? "message/rfc822" : meta.contentType || type };
   }
 
-  return { search, message, attachment, mailboxes };
+  /**
+   * How far back each mailbox goes: { address: "YYYY-MM-DD" | null }, the
+   * date of its oldest email, looked up once every six hours. The search
+   * reaches only the newest few hundred matches of a word, so the model needs
+   * this to know when to search by dates and when an older email cannot be
+   * there at all.
+   */
+  let reach = null;
+  let reachAt = 0;
+  async function coverage(signal) {
+    if (reach && Date.now() - reachAt < 6 * 60 * 60 * 1000) return reach;
+    const list = (await mailboxes()).filter((b) => !missing.has(b.address));
+    const dates = await eachLimited(list, async (box) => {
+      try {
+        const answer = await call(`/users/${encodeURIComponent(box.address)}/messages?$orderby=receivedDateTime asc&$top=1&$select=receivedDateTime`, { signal });
+        return String(answer.value?.[0]?.receivedDateTime ?? "").slice(0, 10) || null;
+      } catch (err) {
+        if (err?.code === "not_approved" || signal?.aborted) throw err;
+        if (err?.code === "no_mailbox") missing.add(box.address);
+        return null;
+      }
+    });
+    reach = Object.fromEntries(list.map((b, i) => [b.address, dates[i]]));
+    reachAt = Date.now();
+    return reach;
+  }
+
+  return { search, message, attachment, mailboxes, coverage };
 }

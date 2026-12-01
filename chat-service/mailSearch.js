@@ -26,7 +26,7 @@ const SYSTEM = `You find emails for lawyers at Ali Khan Law Associates (AKLA), a
 
 A lawyer describes the email they want in their own words. Look for it with search_email, open an email with read_email when its subject and preview do not settle whether it is the one, and then call report_emails once with the emails that answer the request, best first.
 
-How the search behaves. It is Outlook's own word search over the subject, the text, the sender and recipients, and the attachments: their names and the text inside attached documents. So an email can match because a document attached to it uses the words, even when the email's own text does not; say so in the "why" when that is how it matched, and use read_email to see the attachment names. Every word you give must appear, unless you join alternatives with OR; "quoted words" must appear as that exact phrase; fewer words find more. Use the from, to, after, before and with_attachments filters rather than putting names or dates in the words: from and to take a name or an address ("usama", "kpt.gov.pk"). It does not understand meaning, so think of the words the email itself would use and try more than one wording. Results come newest first, up to fifteen per search across all mailboxes; narrow by mailbox, sender or dates when a search returns too much. You can run several searches in one turn, and you should.
+How the search behaves. It is Outlook's own word search over the subject, the text, the sender and recipients, and the attachments: their names and the text inside attached documents. So an email can match because a document attached to it uses the words, even when the email's own text does not; say so in the "why" when that is how it matched, and use read_email to see the attachment names. Every word you give must appear, unless you join alternatives with OR; "quoted words" must appear as that exact phrase; fewer words find more. Use the from, to, after, before and with_attachments filters rather than putting names or dates in the words: from and to take a name or an address ("usama", "kpt.gov.pk"). It does not understand meaning, so think of the words the email itself would use and try more than one wording. Results come newest first, up to fifteen per search across all mailboxes. A search only reaches the newest few hundred emails that match in each mailbox, so a common word without dates never reaches older email: when the lawyer gives a time ("in 2025", "last March", "before the bid"), or a first search shows only recent emails, search again with after and before. Each mailbox holds email only from the date shown beside it in the request; nothing older is there to find, so when the lawyer asks for something from before that, say so plainly in the note rather than suggesting other wordings. You can run several searches in one turn, and you should.
 
 The same email sits in the sender's mailbox and in each recipient's: it is shown once, with the mailboxes it is in. A thread has many emails with the same subject: report the one that answers the request (for example the one carrying the signed copy, or the client's reply), and say if later replies exist.
 
@@ -131,6 +131,15 @@ export async function findEmails({ question, mail, anthropicJson, model, effort 
   const searches = [];
   const unreadable = new Set();
   const boxes = await mail.mailboxes();
+  const reach = await (mail.coverage?.(signal) ?? Promise.resolve({})).catch((err) => {
+    if (err instanceof MailError && err.code === "not_approved") throw err;
+    log(`mail coverage failed: ${err?.message ?? err}`);
+    return {};
+  });
+  const since = (address) => {
+    const d = reach?.[address];
+    return d ? `email from ${new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}` : "how far back is not known";
+  };
   const nameOf = new Map(boxes.map((b) => [b.address, b.name]));
   const whose = (list) => list.map((a) => nameOf.get(a) ?? a).join(", ");
 
@@ -244,7 +253,7 @@ export async function findEmails({ question, mail, anthropicJson, model, effort 
   });
 
   if (!boxes.length) throw new MailError("No firm mailboxes are set up for searching.", { status: 503, code: "no_mailboxes" });
-  const intro = `Today is ${today()}. The mailboxes (address: whose):\n${boxes.map((b) => `${b.address}: ${b.name}`).join("\n")}\n\nThe lawyer is looking for:\n${String(question).trim()}`;
+  const intro = `Today is ${today()}. The mailboxes (address: whose, and how far back each goes):\n${boxes.map((b) => `${b.address}: ${b.name} (${since(b.address)})`).join("\n")}\n\nThe lawyer is looking for:\n${String(question).trim()}`;
   const messages = [{ role: "user", content: intro }];
   let nudged = false;
   for (let round = 0; round <= LIMITS.rounds; round++) {
