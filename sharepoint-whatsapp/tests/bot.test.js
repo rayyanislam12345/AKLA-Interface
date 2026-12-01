@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createBot, picksIn, LIMITS } from '../bot.js';
+import { createBot, picksIn, wantsEmail, ownText, inParts, LIMITS } from '../bot.js';
 import { createPeople, phoneDigits } from '../people.js';
 
 const OWNER = '923001111111';
@@ -244,4 +244,154 @@ test('"all" sends every file in the list, however many the search found', async 
   await say(OWNER, 'send all');
   assert.deepEqual(sent.slice(2).map((s) => s.file), files.map((f) => f.name));
   assert.ok(!sent.some((s) => s.text?.startsWith('That was')));
+});
+
+// ------------------------------------------------------------------ email
+
+const ADB_EMAIL = {
+  mailbox: 'usama@akla.com.pk', mailboxes: [{ address: 'usama@akla.com.pk', name: 'Usama Khan' }, { address: 'ali_khan@akla.com.pk', name: 'Ali Asgher Khan' }],
+  id: 'M1', subject: 'ADB comments on M6', from: { name: 'ADB Legal', address: 'legal@adb.org' }, to: [{ name: 'Usama Khan', address: 'usama@akla.com.pk' }],
+  date: '2025-03-12T09:05:00Z', preview: 'Please find our comments', hasAttachments: true, attachmentNames: null, fit: 'strong', why: 'ADB sent its comments on 12 March 2025.',
+};
+const NOTE_EMAIL = { ...ADB_EMAIL, id: 'M2', subject: 'Call tomorrow', hasAttachments: false, fit: 'possible', why: 'A note about the call.', mailboxes: [ADB_EMAIL.mailboxes[0]] };
+const FULL = {
+  M1: {
+    subject: 'ADB comments on M6', from: ADB_EMAIL.from, to: ADB_EMAIL.to, cc: [{ name: "'Ali Asgher Khan'", address: 'ali_khan@akla.com.pk' }, { name: 'Billings@akla.com.pk', address: 'billings@akla.com.pk' }], date: ADB_EMAIL.date,
+    body: 'Dear Usama,\n\nPlease find our comments on the concession agreement attached.\n\nRegards,\nADB Legal\n\n[cid:image001.jpg@01DA069C.F6F0C510]\n\n──────────\nFrom: Usama Khan\nSent: 10 March 2025\nSubject: M6\n\nThe earlier email, which is not sent.',
+    attachments: [{ id: 'A1', name: 'M6 CA - ADB comments.docx', size: 90_000, kind: 'file' }, { id: 'A2', name: 'Scanned annex.pdf', size: 40 * 1024 * 1024, kind: 'file' }],
+  },
+  M2: { subject: 'Call tomorrow', from: ADB_EMAIL.from, to: ADB_EMAIL.to, cc: [], date: ADB_EMAIL.date, body: 'Shall we speak at 3?', attachments: [] },
+};
+
+function setUpMail({ results = [ADB_EMAIL, NOTE_EMAIL], note = null, findEmails } = {}) {
+  const audits = [];
+  const opened = [];
+  const mail = {
+    message: async ({ mailbox, id }) => { opened.push(id); return { id, mailbox, ...FULL[id] }; },
+    attachment: async ({ attachmentId }) => ({ bytes: new TextEncoder().encode(`bytes of ${attachmentId}`), name: FULL.M1.attachments.find((a) => a.id === attachmentId).name }),
+  };
+  const sent = [];
+  const records = [];
+  const people = createPeople({ file: join(mkdtempSync(join(tmpdir(), 'finder-test-')), 'people.json'), owners: ['0300 1111111'] });
+  const bot = createBot({
+    people, sharepoint: { search: async () => ({ files: [] }), download: async () => new Uint8Array() }, mail,
+    wa: { text: async (chatId, text) => { sent.push({ chatId, text }); }, file: async (chatId, f) => { sent.push({ chatId, file: f.name, bytes: new TextDecoder().decode(f.bytes) }); } },
+    record: (r) => records.push(r), audit: (a) => audits.push(a),
+    findFiles: async () => ({ results: [], note: null }),
+    findEmails: findEmails ?? (async () => ({ results: results.map((r) => ({ ...r })), note, complete: true })),
+  });
+  let n = 0;
+  const say = (phone, text) => bot.handle({ id: `m${++n}`, chatId: `${phone}@c.us`, phone, name: 'Someone', text, kind: 'text' });
+  return { say, sent, records, audits, opened, people };
+}
+
+test('a request that speaks of an email is told apart from one for a file', () => {
+  for (const asks of ['the email where KPT sent its comments', 'Usama emailed ADB the draft in March', 'mail from the client about stamp duty', 'E-mail with the signed DA', 'correspondence with Zorlu on fees', 'what is in my inbox from Scatec']) assert.ok(wantsEmail(asks), asks);
+  for (const asks of ['the KPT direct agreement', 'our comments on the M6 concession', 'Mailsi power plant lease']) assert.ok(!wantsEmail(asks), asks);
+  assert.deepEqual(picksIn('send email 2'), [2]);
+});
+
+test('an email request lists every email found with the names of its attachments, then a pick sends the email and its documents', async () => {
+  const { say, sent, records, audits, opened } = setUpMail({ note: 'No signed copy was sent by email.' });
+  await say(OWNER, 'the email where ADB sent comments on M6');
+  assert.equal(sent[0].text, "Looking through the firm's email. This usually takes under a minute.");
+  assert.deepEqual(opened, ['M1']); // only the email with attachments is opened to read their names
+  assert.equal(sent[1].text, [
+    'Found 2 emails.',
+    '',
+    '1. *ADB comments on M6*',
+    'From ADB Legal, 12 Mar 2025',
+    'Attached (2):',
+    '- M6 CA - ADB comments.docx',
+    '- Scanned annex.pdf',
+    'Strong match. ADB sent its comments on 12 March 2025.',
+    '',
+    '2. *Call tomorrow*',
+    'From ADB Legal, 12 Mar 2025',
+    'No attachments',
+    'Possible. A note about the call.',
+    '',
+    'Reply with a number and I will send you that email and its attachments, for example *1* or *1 and 2*.',
+    '',
+    'No signed copy was sent by email.',
+  ].join('\n'));
+  assert.equal(sent.length, 2); // nothing is sent until one is picked
+  assert.deepEqual(audits, [{ action: 'search', phone: OWNER, query: 'the email where ADB sent comments on M6', result_count: 2 }]);
+
+  await say(OWNER, '1');
+  assert.equal(sent[2].text, [
+    '*1. ADB comments on M6*',
+    'From: ADB Legal <legal@adb.org>',
+    'To: Usama Khan <usama@akla.com.pk>',
+    'Cc: Ali Asgher Khan <ali_khan@akla.com.pk>, billings@akla.com.pk',
+    'Date: 12 Mar 2025, 14:05',
+    'Attachments: 2, sent below',
+    '',
+    'Dear Usama,\n\nPlease find our comments on the concession agreement attached.\n\nRegards,\nADB Legal',
+    '',
+    '_Earlier emails in the thread are quoted below it in Outlook; they are left out here._',
+  ].join('\n'));
+  assert.deepEqual(sent[3], { chatId: `${OWNER}@c.us`, file: 'M6 CA - ADB comments.docx', bytes: 'bytes of A1' });
+  assert.equal(sent[4].text, "Scanned annex.pdf is too large to send on WhatsApp (40 MB). It is attached to the email in Usama Khan's and Ali Asgher Khan's Outlook.");
+  assert.deepEqual(opened, ['M1']); // the email read for the list is the one sent
+  assert.deepEqual(audits.slice(1).map((a) => [a.action, a.message_id, a.attachment_name ?? null]), [['open', 'M1', null], ['attachment', 'M1', 'M6 CA - ADB comments.docx']]);
+  assert.deepEqual(records.at(-1), { kind: 'email-pick', phone: OWNER, name: 'Someone', question: 'the email where ADB sent comments on M6', emails: ['ADB comments on M6'], sent: ['M6 CA - ADB comments.docx'], tooLarge: ['Scanned annex.pdf'], failed: [] });
+
+  await say(OWNER, '2');
+  assert.match(sent.at(-1).text, /^\*2\. Call tomorrow\*\n[\s\S]*No attachments\n\nShall we speak at 3\?$/);
+  await say(OWNER, '5');
+  assert.equal(sent.at(-1).text, 'The list has 2 emails. Reply with a number from 1 to 2.');
+});
+
+test('email is open to owners and the people an owner lets in to it, not to everyone on the list', async () => {
+  const { say, sent, people, records } = setUpMail();
+  await say(OWNER, 'add 0300 2222222 Areen');
+  await say(AREEN, 'the email from ADB on M6');
+  assert.match(sent.at(-1).text, /^Searching the firm's email from this number is open only to the people an owner has let in to it\./);
+  assert.equal(records.at(-1).kind, 'email-refused');
+  await say(AREEN, 'hi');
+  assert.ok(!sent.at(-1).text.includes('To find an email'));
+
+  await say(OWNER, 'email on 0300 2222222');
+  assert.equal(sent.at(-1).text, 'Areen (923002222222) can now search the firm\'s email from this number.');
+  assert.ok(people.canEmail(AREEN));
+  await say(OWNER, 'list');
+  assert.match(sent.at(-1).text, /Areen \(923002222222\), can search email/);
+  await say(AREEN, 'hi');
+  assert.match(sent.at(-1).text, /To find an email, say it is an email/);
+  await say(AREEN, 'the email from ADB on M6');
+  assert.match(sent.at(-1).text, /^Found 2 emails\./);
+  // Adding them again under another name keeps what they may do.
+  await say(OWNER, 'add 0300 2222222 Areen Khan');
+  assert.ok(people.canEmail(AREEN));
+
+  await say(OWNER, 'email off 0300 2222222');
+  assert.equal(sent.at(-1).text, 'Areen Khan (923002222222) can no longer search email. They can still ask for files.');
+  assert.ok(!people.canEmail(AREEN) && people.isAllowed(AREEN));
+  await say(OWNER, 'email on 0300 7777777');
+  assert.equal(sent.at(-1).text, 'That number is not on the list. Add them first: add 0300 1234567 Name');
+});
+
+test('no email found, and a failed email search, are said plainly', async () => {
+  const none = setUpMail({ results: [], note: 'The mailboxes hold email only from November 2024.' });
+  await none.say(OWNER, 'the 2019 email from KPT');
+  assert.equal(none.sent[1].text, 'I could not find an email that fits that description.\n\nThe mailboxes hold email only from November 2024.');
+  const failing = setUpMail({ findEmails: async () => { throw Object.assign(new Error('Email search is not switched on: the Hub\'s mail app has no permission to read the firm\'s mail.'), { name: 'MailError', code: 'not_approved' }); } });
+  await failing.say(OWNER, 'the email from ADB');
+  assert.equal(failing.sent.at(-1).text, 'Email search is not switched on: the Hub\'s mail app has no permission to read the firm\'s mail.');
+});
+
+test("an email's own text is kept apart from the thread quoted below it, and long text goes in parts", () => {
+  // "FYI" and a forward keep the email below them; a real reply does not.
+  const fyi = 'FYI\n\nOn Mon, 3 Mar 2025 at 10:00, Usama Khan wrote:\n> the draft';
+  assert.deepEqual(ownText(fyi), { text: fyi, cut: false, quoted: false });
+  const forward = `${'Sharing the client\'s note on fees for your review. '.repeat(3)}\n\n---------- Forwarded message ---------\nFrom: Client\n\nOur note on fees.`;
+  assert.equal(ownText(forward).text, forward);
+  assert.deepEqual(ownText('Thanks, agreed. We will sign on Monday.\n\nOn Mon, 3 Mar 2025 at 10:00, Usama Khan wrote:\n> the draft'), { text: 'Thanks, agreed. We will sign on Monday.', cut: false, quoted: true });
+  const reply = `${'We accept the change to clause 4. '.repeat(12)}\n\nFrom: KPT\nSent: 2 March\n\nOld text`;
+  assert.deepEqual(ownText(reply), { text: 'We accept the change to clause 4. '.repeat(12).trim(), cut: false, quoted: true });
+  const long = ownText('line of text\n'.repeat(1000), { max: 500 });
+  assert.ok(long.cut && long.text.length <= 500);
+  const parts = inParts('abc\n'.repeat(2000), 3500);
+  assert.ok(parts.length === 3 && parts.every((p) => p.length <= 3500));
 });

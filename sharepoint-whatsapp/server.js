@@ -1,11 +1,15 @@
 // The WhatsApp file finder's service: one linked WhatsApp number of its own
-// that firm members message to get a file from the SharePoint Data Room.
+// that firm members message to get a file from the SharePoint Data Room, or
+// (for the people allowed it) an email and its attachments from the firm's
+// Outlook mailboxes.
 //
 // Kept apart from the firm's other WhatsApp links on this server (the Filer's
 // readers, the email watch's bridge): its own folder, its own WhatsApp
 // session and browser profile, its own port, its own systemd unit. It reads
-// SharePoint and writes nothing there. The search itself is the Hub's
-// (chat-service/sharepointSearch.js), so an answer here matches the page.
+// SharePoint and Outlook and writes nothing there. The searches are the
+// Hub's (chat-service/sharepointSearch.js and mailSearch.js), so an answer
+// here matches the pages. Every email search, email sent and attachment sent
+// is written to the Hub's mail_lookup_log, beside the page's own lookups.
 //
 //   GET /health   {ok, state: starting|qr|ready|disconnected, me, people}
 //   GET /qr.png   the QR to scan while state is "qr" (404 otherwise)
@@ -23,6 +27,8 @@ import { fileURLToPath } from "node:url";
 import wppconnect from "@wppconnect-team/wppconnect";
 import { createSharePoint, sharePointEnv } from "../chat-service/sharepointGraph.js";
 import { findSharePointFiles } from "../chat-service/sharepointSearch.js";
+import { createMail } from "../chat-service/mailGraph.js";
+import { findEmails } from "../chat-service/mailSearch.js";
 import { createBot } from "./bot.js";
 import { createPeople, phoneDigits } from "./people.js";
 
@@ -41,19 +47,23 @@ const LINK_PHONE = phoneDigits(process.env.BOT_PHONE || "");
 const log = (line) => console.log(`[finder] ${line}`);
 mkdirSync(STATE_DIR, { recursive: true });
 
-// The AI key: this service's own setting, else the one line of the chat
-// service's file that holds it (nothing else is read from there).
-function anthropicKey() {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+// A setting: this service's own, else the one line of the chat service's
+// file that holds it. Only the AI key, the Hub's database address and key,
+// and the mail settings are read from there, so the two services search the
+// same mailboxes.
+function chatSetting(name) {
+  if (process.env[name]) return process.env[name];
   try {
     const text = readFileSync(process.env.ANTHROPIC_ENV_FILE || "/opt/chat-service/.env", "utf8");
-    const m = /^\s*ANTHROPIC_API_KEY\s*=\s*(.*?)\s*$/m.exec(text);
+    const m = new RegExp(`^\\s*${name}\\s*=\\s*(.*?)\\s*$`, "m").exec(text);
     return m ? m[1].replace(/^(['"])(.*)\1$/, "$2") : null;
   } catch {
     return null;
   }
 }
-const ANTHROPIC_KEY = anthropicKey();
+const ANTHROPIC_KEY = chatSetting("ANTHROPIC_API_KEY");
+const HUB_URL = chatSetting("SUPABASE_URL")?.replace(/\/$/, "") || null;
+const HUB_KEY = chatSetting("SUPABASE_SERVICE_ROLE_KEY");
 const SHAREPOINT_ENV = sharePointEnv();
 if (!ANTHROPIC_KEY || !SHAREPOINT_ENV) {
   console.error(`[finder] cannot start: ${!ANTHROPIC_KEY ? "no AI key" : "the SharePoint app's settings are missing"}`);
@@ -276,13 +286,43 @@ const people = createPeople({
   owners: String(process.env.OWNER_NUMBERS || "").split(/[,;]/).map((s) => s.trim()).filter(Boolean),
 });
 const sharepoint = createSharePoint({ env: SHAREPOINT_ENV, log });
+
+// The firm's mailboxes, as the Hub's Search Email page lists them: the
+// Hub's @akla.com.pk accounts, plus MAIL_EXTRA_MAILBOXES.
+const MAIL_DOMAIN = (chatSetting("MAIL_DOMAIN") || "akla.com.pk").toLowerCase();
+const hub = (path, init = {}) => fetch(`${HUB_URL}/rest/v1/${path}`, {
+  ...init,
+  headers: { apikey: HUB_KEY, Authorization: `Bearer ${HUB_KEY}`, "Content-Type": "application/json", ...init.headers },
+  signal: AbortSignal.timeout(20000),
+});
+const mail = HUB_URL && HUB_KEY ? createMail({
+  env: SHAREPOINT_ENV,
+  log,
+  listMailboxes: async () => {
+    const resp = await hub(`profiles?select=email,full_name&email=ilike.*${encodeURIComponent(`@${MAIL_DOMAIN}`)}`);
+    if (!resp.ok) throw new Error(`could not list the firm's mailboxes (${resp.status})`);
+    const extra = String(chatSetting("MAIL_EXTRA_MAILBOXES") || "").split(",").map((s) => s.trim()).filter(Boolean)
+      .map((entry) => { const [address, ...name] = entry.split("="); return { address, name: name.join("=") || address }; });
+    return [...(await resp.json()).map((p) => ({ address: p.email, name: p.full_name || p.email })), ...extra];
+  },
+}) : null;
+if (!mail) log("the Hub's database settings are missing: email search is off");
+// One row in the Hub's mail lookup log per email search, email sent and
+// attachment sent, marked as coming from WhatsApp with the sender's number.
+const audit = (row) => {
+  if (!mail) return;
+  hub("mail_lookup_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ channel: "whatsapp", ...row }) })
+    .then(async (resp) => { if (!resp.ok) log(`mail lookup log: ${resp.status} ${(await resp.text()).slice(0, 200)}`); })
+    .catch((err) => log(`mail lookup log: ${err?.message ?? err}`));
+};
 // Every request and every file sent, one line each: the record of what left SharePoint.
 const record = (entry) => {
   appendFile(join(STATE_DIR, "requests.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`).catch((err) => log(`could not write the record: ${err?.message ?? err}`));
 };
 const bot = createBot({
-  people, sharepoint, wa, log, record,
+  people, sharepoint, wa, log, record, mail, audit,
   findFiles: ({ question, sharepoint: sp, signal }) => findSharePointFiles({ question, sharepoint: sp, anthropicJson, model: MODEL, signal, log }),
+  findEmails: mail ? ({ question, signal }) => findEmails({ question, mail, anthropicJson, model: MODEL, signal, log }) : null,
 });
 
 // ------------------------------------------------------------------ health

@@ -12,13 +12,24 @@ It is kept apart from the firm's other WhatsApp links on the server (the Filer's
 - **Messages it handles specially:** "hi" or "help" gets the instructions. "Thanks" and "ok" get no reply. A voice note or picture gets "type the file you are looking for".
 - **Anyone not on the list** gets no reply at all, so a stranger learns nothing.
 
+## Emails
+
+A request that says it is for an email ("the email where KPT sent its comments", "what Usama emailed ADB in March", "correspondence with Zorlu on fees") is searched for in the firm's Outlook mailboxes instead of SharePoint. It is the same search as the Hub's **Search Email** page, over the same mailboxes: the Hub's @akla.com.pk accounts plus `MAIL_EXTRA_MAILBOXES` (akla@ and billings@), read from the chat service's settings.
+
+- The reply lists every email found (up to 12): its subject, who sent it and when, the names of the documents attached to it, and a line on why it fits. Nothing is sent yet.
+- **Picking:** "2", "1 and 3" or "all" sends each picked email (up to five at once). It arrives as a message with the sender, recipients, date and the email's own text. Earlier emails quoted below it in the thread are left out, except when the email is a forward or a one-line "FYI". Each attachment follows as a document.
+- An attachment over 20 MB, or one that fails, is not sent. The reply says so and names whose Outlook holds it.
+- **Who may ask:** email reaches every firm mailbox, so being on the list is not enough. Owners always may. An owner lets someone on the list in to it with `email on 0300 1234567`, and stops them with `email off 0300 1234567`. `list` shows who can. Anyone else who asks for an email is told it is not open to them.
+- **Record:** every email search, every email sent and every attachment sent is one row in the Hub's `mail_lookup_log`, beside the page's own lookups. These rows carry `channel` = `whatsapp` and the sender's `phone`. They are also written to `state/requests.jsonl`.
+
 ## Who may ask
 
 Owners are set on the server in `/opt/sharepoint-whatsapp/.env` as `OWNER_NUMBERS=03001234567,03007654321`. They manage everyone else by messaging the number:
 
 - `add 0300 1234567 Areen Khan`
 - `remove 0300 1234567`
-- `list`: who is on the list, and who messaged without being on it
+- `email on 0300 1234567` / `email off 0300 1234567`: let someone on the list search the firm's email, or stop it
+- `list`: who is on the list (and who can search email), and who messaged without being on it
 
 The list is kept in `state/people.json`.
 
@@ -48,4 +59,4 @@ The link is a WhatsApp Web session, as the Filer's are, not WhatsApp's official 
 
 ## Tests
 
-`npm run test:ai` from the project root runs `tests/bot.test.js` (no phone, no SharePoint, no AI).
+`npm run test:ai` from the project root runs `tests/bot.test.js` (no phone, no SharePoint, no Outlook, no AI).

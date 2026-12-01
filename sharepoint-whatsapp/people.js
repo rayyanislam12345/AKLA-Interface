@@ -5,6 +5,10 @@
 // Owners (OWNER_NUMBERS in the service's settings) are always allowed and
 // are the only ones who can add or remove people, by messaging the number:
 // "add 0300 1234567 Name", "remove 0300 1234567", "list".
+//
+// Searching the firm's email reaches every mailbox, so it is open to the
+// owners and to the people an owner has let in to it by name
+// ("email on 0300 1234567"); being on the list alone is not enough.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -52,10 +56,24 @@ export function createPeople({ file, owners = [], countryCode = "92" }) {
     isOwner: (phone) => ownerSet.has(phone),
     isAllowed: (phone) => !!phone && (ownerSet.has(phone) || Object.hasOwn(people, phone)),
     nameOf: (phone) => people[phone]?.name ?? null,
+    canEmail: (phone) => !!phone && (ownerSet.has(phone) || people[phone]?.email === true),
+    /** Lets someone on the list search email (on = true) or stops it. Returns their number, or null when they are not on the list. */
+    setEmail(number, on, changedBy) {
+      const phone = phoneDigits(number, countryCode);
+      if (!phone || !Object.hasOwn(people, phone)) return null;
+      if (on) people[phone] = { ...people[phone], email: true, emailBy: changedBy, emailAt: new Date().toISOString() };
+      else {
+        const { email, emailBy, emailAt, ...rest } = people[phone];
+        people[phone] = rest;
+      }
+      save();
+      return phone;
+    },
     add(number, name, addedBy) {
       const phone = phoneDigits(number, countryCode);
       if (!phone) return null;
-      people[phone] = { name: String(name ?? "").trim().slice(0, 80) || null, addedBy, addedAt: new Date().toISOString() };
+      // Adding someone already on the list renames them and keeps what they may do.
+      people[phone] = { ...people[phone], name: String(name ?? "").trim().slice(0, 80) || null, addedBy, addedAt: new Date().toISOString() };
       turnedAway.delete(phone);
       save();
       return phone;
@@ -67,7 +85,7 @@ export function createPeople({ file, owners = [], countryCode = "92" }) {
       save();
       return phone;
     },
-    list: () => Object.entries(people).map(([phone, p]) => ({ phone, name: p.name })),
+    list: () => Object.entries(people).map(([phone, p]) => ({ phone, name: p.name, email: p.email === true })),
     owners: () => [...ownerSet],
     noteTurnedAway(phone, name) {
       turnedAway.delete(phone);
