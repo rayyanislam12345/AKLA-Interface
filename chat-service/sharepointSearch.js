@@ -11,9 +11,10 @@ import { SharePointError } from "./sharepointGraph.js";
 
 export const LIMITS = {
   rounds: 6,          // model turns that may look something up
-  searches: 12,       // SharePoint searches in one request
+  searches: 14,       // SharePoint searches in one request
   reads: 8,           // files opened in one request
-  hitsPerSearch: 12,
+  hitsPerSearch: 20,  // files shown from one search
+  pages: 4,           // how far down one search's list may be read, in lots of hitsPerSearch
   results: 12,
   openingChars: 5_000,
   passageChars: 700,
@@ -28,6 +29,20 @@ A lawyer describes the file they want in their own words. Look for it with searc
 
 How the search behaves. It is SharePoint's own word search over file names and the text inside files. Every word you give must appear, unless you join alternatives with OR; "quoted words" must appear as that exact phrase; fewer words find more. It does not understand meaning, so the same thing worded another way is a different search: think of how the document would be titled and what words its text would use, and try those (for example "direct agreement", "lenders' direct agreement", "step-in"). You can run several searches in one turn, and you should, because one search rarely settles it. A search can be narrowed to Word or PDF files, or to a folder you have seen in earlier results.
 
+When a search is flooded. SharePoint puts a file whose name contains the words above one that only uses them in its text, and you see twenty files of each search. The name of a company or project the firm deals with often (Engro, KPT, NHA, ADB) is in hundreds of files, so the one wanted can sit a hundred places below what you are shown. Each result says how many files matched: when that is far more than you see, rewording loosely will not help. Narrow it instead. Add an exact phrase from how that kind of document is titled (below), put the document's kind in filename: and the name as a plain word (filename:proposal engro), limit it to PDF or Word, or to a folder. Ask for page 2 or 3 of a search only when what you were shown is already mostly the right kind of document.
+
+Whose name a file carries. A file is named and filed for the firm's client or the matter, not for the other companies it is about. The fee proposal to Gul Ahmed Energy for buying a shareholding in Engro Powergen Thar is "Gul Ahmed - Fee Proposal (Acquisition)" in a Gul Ahmed folder: "Engro" is only in its text. So a company the lawyer names may be the target, the counterparty, the lender or the project and not the client. Search for it as a word in the text together with the title phrase of the kind of document, and do not expect it in the file name. A short request often fits more than one document this way ("Engro proposal": a proposal the firm made to Engro, and a proposal to another client about buying into an Engro company). Report each of them, the likelier first, and say in the note which is which; never leave one out as unrelated because the name the lawyer gave is only in its text.
+
+How the firm words each kind of document (the name of the file, then how its text opens), for exact phrases and filename: searches:
+- Fee proposals: "Fee Proposal", "Proposal for Legal Advisory Services"; the text opens "Proposal for Provision of Legal Services to [client] for [the work]". A proposal the firm received is "Request for Proposal".
+- Opinions: "Legal Opinion", "Pre-Execution Opinion", "[party] Opinion"; addressed "To, The Finance Parties" with "Subject: … Legal Opinion".
+- Due diligence: "Legal Due Diligence Report", "Due Diligence Report", "Due Diligence Checklist", "Documents Request Checklist".
+- Memos: "Memo" in the name ("Red Flags Memo", "Risk Memo"); the text opens "Memorandum on …".
+- Comments and issues: "Comments on [the document]", "Issues List", "[Comments]" as the stage.
+- Meetings: "Meeting Notes", "Minutes of Meeting", "Internal Notes".
+- Money: "Invoice for [month] Retainer", "Invoice - [month]"; "Engagement Letter"; "Term Sheet", "Indicative Term Sheet".
+- A document from the other side carries its sender and "1st Rec", "2nd Rec" in the brackets; one the firm sent carries "1st Sent" or "Cir Ver"; "Clean" and "Compared" are the two copies of one draft; "Signed", "Executed Version" and "Fully Signed" are the signed copy.
+
 How the firm names files. Usually a matter code and number, the title, then [AKLA][stage][date], for example "KPT21 - Comments On The Direct Agreement [AKLA][First Draft][January 24, 2026].docx". Stages run First Draft, Working Draft, Final, Print Version, Execution Version; "Track" in a name means the tracked-changes copy. The same document usually sits in several drafts and in more than one person's folder. Report a document once: the latest, final or signed copy unless the lawyer asked for drafts, and say in its line if earlier versions exist.
 
 Most results only mention the words: timesheets, invoices, agendas and cover letters that refer to the document. Leave those out unless they are what the lawyer asked for.
@@ -39,13 +54,14 @@ If nothing fits, report no files and say in the note what you tried, so the lawy
 const TOOLS = [
   {
     name: "search_sharepoint",
-    description: "Search the Data Room by word. Returns up to twelve files with a handle (F1, F2…), name, folder, date last changed and a snippet of the matching text, plus how many files matched in all.",
+    description: "Search the Data Room by word. Returns twenty files with a handle (F1, F2…), name, folder, date last changed and a snippet of the matching text, plus how many files matched in all.",
     input_schema: {
       type: "object",
       properties: {
         query: { type: "string", description: 'The words to find. Every word must appear unless joined with OR; "quote" an exact phrase. filename:word matches the file name only.' },
         file_type: { type: "string", enum: ["any", "word", "pdf", "excel", "powerpoint"], description: "Limit to one kind of file. Default any." },
         folder: { type: "string", description: 'Limit to a folder, written as shown after "in:" on an earlier result, e.g. "Usama - Backup/Active Transactions/Karachi Port Trust".' },
+        page: { type: "integer", description: "2, 3 or 4 to see the next twenty files of a search already run with the same words. Default 1." },
       },
       required: ["query"],
     },
@@ -174,12 +190,14 @@ export async function findSharePointFiles({ question, sharepoint, anthropicJson,
     const words = String(input?.query ?? "").trim();
     if (!words) return { text: "Give the words to search for.", isError: true };
     if (searches.length >= LIMITS.searches) return { text: "No more searches in this request. Call report_files now with what you have found.", isError: true };
-    searches.push(words);
-    onStep({ kind: "search", text: `Searching SharePoint for ${words}` });
+    const page = Math.max(1, Math.min(Math.trunc(Number(input.page)) || 1, LIMITS.pages));
+    const from = (page - 1) * LIMITS.hitsPerSearch;
+    searches.push(page > 1 ? `${words} (page ${page})` : words);
+    onStep({ kind: "search", text: page > 1 ? `Looking further down the results for ${words}` : `Searching SharePoint for ${words}` });
     const fileType = input.file_type && input.file_type !== "any" ? input.file_type : null;
     let found;
     try {
-      found = await sharepoint.search({ words, fileType, folder: input.folder || null, size: LIMITS.hitsPerSearch, signal });
+      found = await sharepoint.search({ words, fileType, folder: input.folder || null, size: LIMITS.hitsPerSearch, from, signal });
     } catch (err) {
       // Not approved, no region, sign-in refused: nothing the model can fix by rewording.
       if (err instanceof SharePointError && err.code !== "graph") throw err;
@@ -187,13 +205,19 @@ export async function findSharePointFiles({ question, sharepoint, anthropicJson,
       log(`sharepoint search "${words}" failed: ${err?.message ?? err}`);
       return { text: `SharePoint could not run that search (${String(err?.message ?? err).slice(0, 200)}). Simplify the words and try again.`, isError: true };
     }
-    if (!found.files.length) return { text: `No file matches: ${words}${input.folder ? ` (in ${input.folder})` : ""}. Use fewer words or other wording.` };
+    if (!found.files.length) return { text: page > 1 ? `There are no more results for: ${words}.` : `No file matches: ${words}${input.folder ? ` (in ${input.folder})` : ""}. Use fewer words or other wording.` };
     const lines = found.files.map((file) => {
       const { handle, fresh } = handleFor(file);
       const facts = [file.folder ? `in: ${file.folder}` : "in: the Data Room's top folder", day(file.modified) && `changed ${day(file.modified)}`, kb(file.size)].filter(Boolean).join(" · ");
       return `[${handle}] ${file.name}${fresh ? "" : " (seen in an earlier search)"}\n     ${facts}${file.snippet ? `\n     "${file.snippet.slice(0, 400)}"` : ""}`;
     });
-    return { text: `${found.total.toLocaleString("en-GB")} file${found.total === 1 ? "" : "s"} match "${words}"; the first ${found.files.length}:\n${lines.join("\n")}` };
+    const below = found.total - from - found.files.length;
+    // Told each time, because this is where a search goes wrong: the file
+    // wanted is in the list, far below what is shown.
+    const flooded = below > 3 * LIMITS.hitsPerSearch
+      ? `\n${below.toLocaleString("en-GB")} more files match and are not shown; a file that only uses these words in its text ranks below every file named with them. Narrow this search (an exact title phrase, filename: for the kind of document, a file type or a folder) before trusting that the file is not there.`
+      : below > 0 ? `\n${below} more match; page ${page + 1} shows them.` : "";
+    return { text: `${found.total.toLocaleString("en-GB")} file${found.total === 1 ? "" : "s"} match "${words}"; ${from ? `numbers ${from + 1} to ${from + found.files.length}` : `the first ${found.files.length}`}:\n${lines.join("\n")}${flooded}` };
   }
 
   async function runRead(input) {

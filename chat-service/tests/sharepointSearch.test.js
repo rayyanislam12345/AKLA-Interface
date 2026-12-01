@@ -291,3 +291,33 @@ test('what the model cannot fix stops the search; a bad query is handed back to 
 
   await assert.rejects(findSharePointFiles({ question: 'q', sharepoint: flaky, anthropicJson: async () => ({ stop_reason: 'refusal', content: [] }), model: 'm' }), (err) => err.code === 'declined');
 });
+
+test('a flooded search is said to be flooded, and a further page of it can be read', async () => {
+  const asked = [];
+  const sharepoint = {
+    search: async ({ words, from, size }) => {
+      asked.push({ words, from, size });
+      if (from >= 40) return { total: 913, files: [] };
+      return { total: words.includes('"fee proposal"') ? 21 : 913, files: [file(`${words}-${from}`, `Engro timesheet ${from}.docx`)] };
+    },
+    download: async () => new Uint8Array(1),
+  };
+  const { anthropicJson, bodies } = scripted([
+    { stop_reason: 'tool_use', content: [use('u1', 'search_sharepoint', { query: 'engro proposal' }), use('u2', 'search_sharepoint', { query: 'engro proposal', page: 2 }), use('u3', 'search_sharepoint', { query: '"fee proposal" engro' }), use('u4', 'search_sharepoint', { query: 'engro proposal', page: 3 })] },
+    { stop_reason: 'tool_use', content: [use('u5', 'report_files', { files: [] })] },
+  ]);
+  const steps = [];
+  const result = await findSharePointFiles({ question: 'engro proposal', sharepoint, anthropicJson, model: 'm', onStep: (s) => steps.push(s.text) });
+  assert.deepEqual(asked.map((a) => [a.words, a.from, a.size]), [['engro proposal', 0, 20], ['engro proposal', 20, 20], ['"fee proposal" engro', 0, 20], ['engro proposal', 40, 20]]);
+  const [first, second, narrow, past] = bodies[1].messages.at(-1).content.map((r) => r.content);
+  assert.match(first, /^913 files match "engro proposal"; the first 1:/);
+  assert.match(first, /912 more files match and are not shown; a file that only uses these words in its text ranks below every file named with them\. Narrow this search/);
+  assert.match(second, /^913 files match "engro proposal"; numbers 21 to 21:/);
+  assert.match(narrow, /\n20 more match; page 2 shows them\.$/);
+  assert.equal(past, 'There are no more results for: engro proposal.');
+  assert.deepEqual(result.searches, ['engro proposal', 'engro proposal (page 2)', '"fee proposal" engro', 'engro proposal (page 3)']);
+  assert.equal(steps[1], 'Looking further down the results for engro proposal');
+  // The firm's wording and the client-not-target rule are in what the model is told.
+  assert.match(bodies[0].system, /Proposal for Provision of Legal Services to \[client\]/);
+  assert.match(bodies[0].system, /named and filed for the firm's client or the matter/);
+});

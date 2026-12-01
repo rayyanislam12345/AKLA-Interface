@@ -278,14 +278,15 @@ export function createSharePoint({ env, fetchImpl = fetch, log = () => {}, wait 
   }
 
   /**
-   * Files in the Data Room matching the words.
+   * Files in the Data Room matching the words, in SharePoint's own order.
+   * `from` skips that many results, to look further down a long list.
    * @returns {Promise<{ total: number, files: object[], query: string }>}
    */
-  async function search({ words, fileType = null, folder = null, size = 12, signal }) {
+  async function search({ words, fileType = null, folder = null, size = 12, from = 0, signal }) {
     const theRoom = await dataRoom(signal);
     const queryString = buildQuery({ words, fileType, folder, roomUrl: theRoom.url });
     if (!queryString) return { total: 0, files: [], query: "" };
-    const answer = await searchRequest({ entityTypes: ["driveItem"], query: { queryString }, from: 0, size: Math.max(1, Math.min(size, 25)) }, signal);
+    const answer = await searchRequest({ entityTypes: ["driveItem"], query: { queryString }, from: Math.max(0, Math.min(Math.trunc(Number(from)) || 0, 475)), size: Math.max(1, Math.min(size, 25)) }, signal);
     const container = (answer.value?.[0] ?? answer).hitsContainers?.[0] ?? {};
     const files = [];
     const seen = new Set();
