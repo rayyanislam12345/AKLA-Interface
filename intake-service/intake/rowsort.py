@@ -19,6 +19,13 @@ advice. The sheet has ONE ROW PER DELIVERABLE: one document the firm is drafting
 negotiating (an agreement, an RFP, a legal opinion, a memorandum, a letter, a note, a report). Each \
 row collects dated lines saying what happened to that document.
 
+A document keeps ONE row for its whole life. Amending, revising, updating, marking up, completing or \
+finalising a document is work on that document and goes on its row: "Amendments to the RFP", "the \
+Revised RFP" and "the Finalised RFP" are all lines on the RFP's row, never rows of their own. The \
+one exception is an amendment that is itself a separate instrument to be drafted and signed: an \
+"Amendment Agreement", "Amendment No. 3 to the Independent Auditor Agreement", an "Addendum", a \
+"Supplemental Agreement" or a "Deed of Variation" is a document of its own and has its own row.
+
 You are shown one line of work (from an associate's daily agenda, or an email) and the rows the \
 project already has. Say which row each document in the line belongs on.
 
@@ -37,7 +44,8 @@ differently: "The Finalised TSPA" is the "Tolling Service Provider Agreement" ro
 Concession Agreement Amendments" is work on the Concession Agreement row. Read the rows' recent \
 lines to tell what each row really is.
 - Where rows differ only by a section, phase or party (Section 1 / Section 2), match only when the \
-line says which; otherwise answer UNSURE.
+line says which; otherwise answer UNSURE. Never answer NEW to get round this: amendments to a \
+document that has rows already are not a new document.
 - Rows like "Continuation of comments for Sr. No. 46 above" are follow-ups of other rows, not \
 documents of their own: match them only when the line plainly continues that follow-up.
 
@@ -49,9 +57,12 @@ on the RFP row). If it names no document, it goes with the document the line is 
 is UNSURE. Never answer NEW for one.
 
 NEW ROWS (row: "NEW")
-- Only when no row is the same document AND the line names a specific document. Give new_row_name: \
+- Only when no row is the same document AND the line names a specific document. Work on a document \
+that already has a row (amendments, a revised or finalised version, comments, a markup) is never NEW; \
+an amendment agreement or addendum, being its own instrument, is. Give new_row_name: \
 the document's own name as the firm writes deliverables, in Title Case, without words about the \
-stage of work ("The", "Finalised", "Revised", "Draft of", "Amendments to"): "Tolling Service \
+stage of work ("The", "Finalised", "Revised", "Draft of", "Amendments to"; but keep "Amendment \
+Agreement" or "Amendment No. 1 to ..." where that is the instrument): "Tolling Service \
 Provider Agreement", "Legal Opinion on Riba", "Escrow Agreement", "Memorandum on Procurement of M6".
 - If the document cannot be named specifically ("The Note", "the memorandum", "subject to the \
 meeting" with nothing saying what it is about), answer UNSURE rather than inventing a name.

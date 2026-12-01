@@ -33,7 +33,9 @@ says nothing ("The Note"). You are shown all of a project's rows. For each row m
 - "rename": it is one document; new_name is its proper name (Title Case, no stage words such as "The", \
 "Finalised", "Revised": "Tolling Service Provider Agreement", "Legal Opinion on Riba"). Read its lines to \
 find out what the document is; if they do not say, keep it rather than invent a name.
-- "merge": it is the same document as another row; into is that row (R<n>).
+- "merge": it is the same document as another row; into is that row (R<n>). A row that is only \
+amendments to, or a revised or finalised version of, a document another row holds ("Amendments to the \
+RFP" beside the RFP's row) is that document: merge it. An amendment agreement or addendum stays.
 - "split": it holds several documents. Give one part per document: target is the row it belongs on \
 (R<n>) or NEW with new_name (for the part that would stay on the row being split, use NEW with that \
 document's proper name: the old row is archived); lines lists each of the row's lines (L<n>) that belongs to the part, with \
