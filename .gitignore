@@ -97,3 +97,7 @@ intake-service/plans/
 sharepoint-whatsapp/.wppconnect_auth/
 sharepoint-whatsapp/state/
 sharepoint-whatsapp/node_modules/
+
+# billing timesheets: agendas, rates and drafts stay off git
+timesheet-sample/
+ADB*Timesheet*.docx
