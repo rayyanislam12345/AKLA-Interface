@@ -43,6 +43,8 @@ import { fileReviewRun, fileFollowUp, filingReplyText, filingSummary } from "./r
 import { createProjectWrites } from "./connector/projectWrites.js";
 import { sharePointEnv, createSharePoint, SharePointError } from "./sharepointGraph.js";
 import { findSharePointFiles } from "./sharepointSearch.js";
+import { createMail, MailError } from "./mailGraph.js";
+import { findEmails } from "./mailSearch.js";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -4196,6 +4198,158 @@ async function handleSharePointSearch(req, res) {
 }
 
 // ---------------------------------------------------------------------------
+// "Search Email": the lawyer describes an email, the model searches the
+// firm's Outlook mailboxes for it and reads the candidates (mailSearch.js).
+// The mail app is the SharePoint one (its firm-wide Mail.Read was granted
+// for the mail filer), so it reaches every mailbox: only senior counsel,
+// the founder and admins may use these routes, only the firm's mailboxes
+// (the Hub's @akla.com.pk accounts, plus MAIL_EXTRA_MAILBOXES) are opened,
+// and every search, email opened and attachment fetched is written to
+// mail_lookup_log.
+//   POST /mail/search      {query}                          -> event stream, as /sharepoint/search
+//   POST /mail/message     {mailbox, id}                    -> the email whole
+//   POST /mail/attachment  {mailbox, messageId, attachmentId} -> the file's bytes
+const MAIL_ROLES = new Set(["admin", "founder", "senior_counsel"]);
+const MAIL_DOMAIN = (process.env.MAIL_DOMAIN || "akla.com.pk").toLowerCase();
+const mail = SHAREPOINT_ENV ? createMail({
+  env: SHAREPOINT_ENV,
+  log: console.log,
+  listMailboxes: async () => {
+    const { data, error } = await db.from("profiles").select("email, full_name").ilike("email", `%@${MAIL_DOMAIN}`);
+    if (error) throw new Error(`could not list the firm's mailboxes: ${error.message}`);
+    const extra = String(process.env.MAIL_EXTRA_MAILBOXES || "").split(",").map((s) => s.trim()).filter(Boolean)
+      .map((entry) => { const [address, ...name] = entry.split("="); return { address, name: name.join("=") || address }; });
+    return [...(data ?? []).map((p) => ({ address: p.email, name: p.full_name || p.email })), ...extra];
+  },
+}) : null;
+const mailSearches = new Map(); // user id -> AbortController of their running search
+
+/** authorize(), then the role check: senior counsel, the founder and admins only. */
+async function authorizeMail(req) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return { error: { status: 401, body: { error: "Authorization header required" } } };
+  const auth = await authorize(authHeader);
+  if (auth.error) return auth;
+  const { data, error } = await db.from("user_roles").select("role").eq("user_id", auth.user.id);
+  if (error) return { error: { status: 500, body: { error: "Could not check your role" } } };
+  if (!(data ?? []).some((r) => MAIL_ROLES.has(r.role))) return { error: { status: 403, body: { error: "Email search is open to senior counsel, the founder and admins only." } } };
+  return auth;
+}
+
+function logMailLookup(row) {
+  db.from("mail_lookup_log").insert(row).then(({ error }) => {
+    if (error) console.error(`mail lookup log: ${error.message}`);
+  });
+}
+
+const mailFailure = (err) => (err instanceof MailError && !["graph"].includes(err.code) ? err.message : "Outlook could not be reached. Try again in a moment.");
+
+async function handleMailSearch(req, res) {
+  const json = (status, body) => {
+    res.writeHead(status, { ...corsHeaders, "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    return json(400, { error: err.message });
+  }
+  const { user, error: authError } = await authorizeMail(req);
+  if (authError) return json(authError.status, authError.body);
+  const query = typeof body.query === "string" ? body.query.trim() : "";
+  if (query.length < 3 || query.length > 600) return json(400, { error: "Describe the email you are looking for, in a sentence or a few words." });
+  if (!mail) return json(503, { error: "Email search is not set up on the server yet. Ask an administrator." });
+
+  const stop = new AbortController();
+  mailSearches.get(user.id)?.abort();
+  mailSearches.set(user.id, stop);
+  res.on("close", () => { if (!res.writableFinished) stop.abort(); });
+
+  res.writeHead(200, { ...corsHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  res.flushHeaders?.();
+  res.socket?.setTimeout(0);
+  const send = (event, data) => {
+    if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const beat = setInterval(() => { if (!res.writableEnded) res.write(": working\n\n"); }, 15_000);
+  const started = Date.now();
+  try {
+    const result = await findEmails({
+      question: query, mail, anthropicJson, model: CHAT_MODEL, signal: stop.signal,
+      onStep: (step) => send("step", step), log: console.log,
+    });
+    console.log(`mail search by ${user.id}: ${result.results.length} emails from ${result.seen} seen, ${result.searches.length} searches, ${result.opened} opened, ${Math.round((Date.now() - started) / 1000)}s`);
+    logMailLookup({ user_id: user.id, action: "search", query, result_count: result.results.length });
+    send("result", result);
+  } catch (err) {
+    if (!stop.signal.aborted) {
+      console.error(`mail search by ${user.id} failed:`, err instanceof MailError ? `${err.code}: ${err.message}` : err);
+      logMailLookup({ user_id: user.id, action: "search", query, result_count: null });
+      send("error", { error: err instanceof MailError ? mailFailure(err) : "The search could not be finished. Try again in a moment.", code: err instanceof MailError ? err.code : "failed" });
+    }
+  } finally {
+    clearInterval(beat);
+    if (mailSearches.get(user.id) === stop) mailSearches.delete(user.id);
+    if (!res.writableEnded) res.end();
+  }
+}
+
+async function handleMailMessage(req, res) {
+  const json = (status, body) => {
+    res.writeHead(status, { ...corsHeaders, "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    return json(400, { error: err.message });
+  }
+  const { user, error: authError } = await authorizeMail(req);
+  if (authError) return json(authError.status, authError.body);
+  if (!mail) return json(503, { error: "Email search is not set up on the server yet." });
+  const mailbox = typeof body.mailbox === "string" ? body.mailbox : "";
+  const id = typeof body.id === "string" ? body.id : "";
+  if (!mailbox || !id || id.length > 400) return json(400, { error: "Which email?" });
+  try {
+    const email = await mail.message({ mailbox, id, signal: AbortSignal.timeout(45_000) });
+    logMailLookup({ user_id: user.id, action: "open", mailbox, message_id: id, subject: email.subject.slice(0, 300) });
+    return json(200, email);
+  } catch (err) {
+    console.error(`mail message for ${user.id} failed:`, err instanceof MailError ? `${err.code}: ${err.message}` : err);
+    return json(err instanceof MailError && err.status < 600 ? (err.code === "no_mailbox" ? 404 : err.status) : 502, { error: err instanceof MailError && err.code === "no_mailbox" ? "That email could not be found. It may have been moved or deleted." : mailFailure(err) });
+  }
+}
+
+async function handleMailAttachment(req, res) {
+  const json = (status, body) => {
+    res.writeHead(status, { ...corsHeaders, "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    return json(400, { error: err.message });
+  }
+  const { user, error: authError } = await authorizeMail(req);
+  if (authError) return json(authError.status, authError.body);
+  if (!mail) return json(503, { error: "Email search is not set up on the server yet." });
+  const { mailbox, messageId, attachmentId } = body;
+  if (![mailbox, messageId, attachmentId].every((v) => typeof v === "string" && v && v.length <= 600)) return json(400, { error: "Which attachment?" });
+  try {
+    const file = await mail.attachment({ mailbox, messageId, attachmentId, signal: AbortSignal.timeout(90_000) });
+    logMailLookup({ user_id: user.id, action: "attachment", mailbox, message_id: messageId, attachment_name: file.name.slice(0, 300) });
+    res.writeHead(200, { ...corsHeaders, "Content-Type": file.contentType, "Content-Length": file.bytes.length, "Cache-Control": "no-store" });
+    return res.end(Buffer.from(file.bytes));
+  } catch (err) {
+    console.error(`mail attachment for ${user.id} failed:`, err instanceof MailError ? `${err.code}: ${err.message}` : err);
+    return json(err instanceof MailError && err.status < 600 ? (err.code === "no_mailbox" ? 404 : err.status) : 502, { error: err instanceof MailError && err.code === "too_large" ? err.message : err instanceof MailError && err.code === "no_mailbox" ? "That attachment could not be found." : mailFailure(err) });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // On-demand checks and comparisons for the project page's preview. The index
 // worker stores both for every version it reads (proof_check and
 // changes_from_previous on document_versions); these two read-only routes
@@ -4315,6 +4469,20 @@ const server = createServer((req, res) => {
       }
     });
     return;
+  }
+  for (const [path, handler] of [["/mail/search", handleMailSearch], ["/mail/message", handleMailMessage], ["/mail/attachment", handleMailAttachment]]) {
+    if (req.method === "POST" && url.pathname === path) {
+      handler(req, res).catch((err) => {
+        console.error(`${path} handler crashed:`, err);
+        if (!res.headersSent) {
+          res.writeHead(500, { ...corsHeaders, "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Internal error" }));
+        } else if (!res.writableEnded) {
+          res.end();
+        }
+      });
+      return;
+    }
   }
   if (req.method === "POST" && url.pathname === "/sharepoint/search") {
     handleSharePointSearch(req, res).catch((err) => {

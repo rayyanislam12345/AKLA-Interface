@@ -22,6 +22,7 @@ import ArrivedPage from "./pages/ArrivedPage";
 import MatterWorkspacePage from "./pages/MatterWorkspacePage";
 import AssistantSearchPage from "./pages/AssistantSearchPage";
 import SharePointSearchPage from "./pages/SharePointSearchPage";
+import MailSearchPage from "./pages/MailSearchPage";
 import AiWorkspacePage from "./pages/AiWorkspacePage";
 import RecordMeetingPage from "./pages/RecordMeetingPage";
 import DocumentTypesPage from "./pages/DocumentTypesPage";
@@ -100,6 +101,7 @@ const App = () => {
                   <Route path="/search" element={<RedirectSearch />} />
                   <Route path="/assistant/search" element={<ProtectedRoute><AppLayout><AssistantSearchPage /></AppLayout></ProtectedRoute>} />
                   <Route path="/sharepoint-search" element={<ProtectedRoute><AppLayout><SharePointSearchPage /></AppLayout></ProtectedRoute>} />
+                  <Route path="/email-search" element={<ProtectedRoute><AppLayout><MailSearchPage /></AppLayout></ProtectedRoute>} />
                   <Route path="/caselaw-research" element={<ProtectedRoute><AppLayout><CaselawResearchPage /></AppLayout></ProtectedRoute>} />
                   <Route
                     path="/matters"

@@ -1,4 +1,4 @@
-import { FolderKanban, FolderSearch, Table2, Users, ListTree, BookMarked, Megaphone, MessageCircle, HelpCircle, LogOut, Mic, Clock, Scale, Sparkles, Settings, Newspaper, type LucideIcon } from "lucide-react";
+import { FolderKanban, FolderSearch, MailSearch, Table2, Users, ListTree, BookMarked, Megaphone, MessageCircle, HelpCircle, LogOut, Mic, Clock, Scale, Sparkles, Settings, Newspaper, type LucideIcon } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useMyProfile, usePendingProfiles, type AppRole } from "@/hooks/useProfiles";
@@ -43,6 +43,7 @@ const ADMIN_ROLES: AppRole[] = ["admin", "founder"];
 export const FIRM_NAV_ITEMS: { title: string; url: string; icon: LucideIcon; roles: AppRole[] }[] = [
   { title: "Team", url: "/team", icon: Users, roles: ADMIN_ROLES },
   { title: "Document Types", url: "/document-types", icon: ListTree, roles: ADMIN_ROLES },
+  { title: "Search Email", url: "/email-search", icon: MailSearch, roles: [...ADMIN_ROLES, "senior_counsel"] },
   { title: "Mandate Opportunities", url: "/mandate-opportunities", icon: Megaphone, roles: [...ADMIN_ROLES, "partner", "senior_counsel"] },
   { title: "WhatsApp Activity", url: "/whatsapp-activity", icon: MessageCircle, roles: ADMIN_ROLES },
 ];
