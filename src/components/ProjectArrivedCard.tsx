@@ -19,14 +19,16 @@ export function ProjectArrivedCard({ matterId }: { matterId: string | undefined 
     <Card className="md:col-span-2">
       <CardHeader className="flex flex-row items-baseline justify-between gap-3 space-y-0 pb-2">
         <CardTitle className="text-base">Arrived</CardTitle>
-        {total > SHOWN && (
-          <Link to={`/transactions/p/${matterId}`} className="mr-3 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
+        <span className="flex items-baseline gap-3">
+          <Link to={`/transactions/p/${matterId}`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
             Deliverables
           </Link>
-          <Link to={`/transactions/arrived?project=${matterId}`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
-            See all
-          </Link>
-        )}
+          {total > SHOWN && (
+            <Link to={`/transactions/arrived?project=${matterId}`} className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
+              See all
+            </Link>
+          )}
+        </span>
       </CardHeader>
       <CardContent className="px-3 pb-3">
         <ArrivedList actions={actions} compact max={SHOWN} />
