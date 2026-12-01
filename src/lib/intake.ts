@@ -326,3 +326,61 @@ export function karachiDayStartIso(now: Date = new Date()): string {
 export function nameKey(name: string | null | undefined): string {
   return (name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
+
+// ---- What the Hub did, as a digest (redesign, 1 Dec 2026)
+
+export interface ArrivedProjectDigest<A> {
+  key: string;
+  name: string;
+  /** "12 documents · 58 updates · 6 new deliverables" */
+  words: string;
+  actions: A[];
+}
+export interface ArrivedDayDigest<A> {
+  key: string;
+  at: string;
+  /** Separate arrivals that day (a filing and the update it wrote count once). */
+  total: number;
+  projects: ArrivedProjectDigest<A>[];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What a set of actions amounts to, in counts: documents filed, updates added, new deliverables, notes, answers. */
+export function digestWords(actions: Pick<IntakeAction, "kind">[]): string {
+  const n = (kinds: string[]) => actions.filter((a) => kinds.includes(a.kind)).length;
+  return [
+    [n(["version_filed"]), "document", "documents"],
+    [n(["row_update", "row_moved"]), "update", "updates"],
+    [n(["row_created"]), "new deliverable", "new deliverables"],
+    [n(["note_added"]), "note", "notes"],
+    [n(["tray_answered"]), "question answered", "questions answered"],
+    [n(["project_created"]), "new project", "new projects"],
+  ]
+    .filter(([count]) => (count as number) > 0)
+    .map(([count, one, many]) => plural(count as number, one as string, many as string))
+    .join(" · ");
+}
+
+/**
+ * A day reads as one line per project, busiest first, instead of hundreds of lines. Actions come newest
+ * first from the query; days stay in that order.
+ */
+export function digestArrivals<A extends Pick<IntakeAction, "id" | "groupId" | "kind" | "createdAt" | "matterId" | "projectName">>(actions: A[]): ArrivedDayDigest<A>[] {
+  const days = new Map<string, { at: string; byProject: Map<string, { name: string; actions: A[] }> }>();
+  for (const a of actions) {
+    const dayKey = karachiDateKey(a.createdAt);
+    let day = days.get(dayKey);
+    if (!day) days.set(dayKey, (day = { at: a.createdAt, byProject: new Map() }));
+    const key = a.matterId || "none";
+    const hit = day.byProject.get(key);
+    if (hit) hit.actions.push(a);
+    else day.byProject.set(key, { name: a.projectName || "No project", actions: [a] });
+  }
+  return [...days.entries()].map(([key, day]) => {
+    const projects = [...day.byProject.entries()]
+      .map(([pkey, p]) => ({ key: pkey, name: p.name, words: digestWords(p.actions), actions: p.actions }))
+      .sort((x, y) => y.actions.length - x.actions.length);
+    return { key, at: day.at, total: countArrivals(projects.flatMap((p) => p.actions)), projects };
+  });
+}

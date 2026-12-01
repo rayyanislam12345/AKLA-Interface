@@ -4,7 +4,7 @@ import { lastUpdateWords } from "@/lib/transactions";
 import type { TransactionRow } from "@/hooks/useTransactions";
 
 /** The three text links every Transactions page carries, so the pages read as one place. */
-export function TransactionsNav({ current }: { current: "overview" | "all" }) {
+export function TransactionsNav({ current }: { current: "overview" | "mine" | "all" }) {
   const link = (to: string, label: string, on: boolean) => (
     <Link to={to} aria-current={on ? "page" : undefined} className={cn("underline-offset-4 hover:underline", on ? "font-medium text-foreground" : "text-muted-foreground")}>
       {label}
@@ -13,6 +13,7 @@ export function TransactionsNav({ current }: { current: "overview" | "all" }) {
   return (
     <nav className="flex items-center gap-4 text-sm">
       {link("/transactions", "Overview", current === "overview")}
+      {link("/transactions/mine", "My work", current === "mine")}
       {link("/transactions/all", "All deliverables", current === "all")}
     </nav>
   );

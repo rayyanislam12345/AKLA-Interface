@@ -656,3 +656,78 @@ export function lastUpdateWords(row: Pick<TransactionRowLike, "status" | "latest
   if (!row.latest_update_at) return { text: "no update yet", quiet: false };
   return { text: isMovedToday(row, now) ? "today" : formatShortDate(row.latest_update_at), quiet: false };
 }
+
+// ---- Needs a look, by project (redesign, 1 Dec 2026)
+
+export const TRAY_NEW_PROJECTS = "new-projects";
+export const TRAY_NO_PROJECT = "no-project";
+
+export interface TrayProjectGroup<T> {
+  kind: string;
+  heading: string;
+  items: T[];
+}
+
+/**
+ * Open questions grouped by the project they are about, so whoever knows a project clears its
+ * questions in one sitting: projects the Hub does not have first, then the projects with the most
+ * waiting, then what names no project. `nameOf` gives a project's name from its id.
+ */
+export function groupTrayByProject<T extends { kind: string; payload: unknown; guess?: unknown }>(
+  items: T[],
+  nameOf: (matterId: string) => string | undefined,
+): TrayProjectGroup<T>[] {
+  const groups = new Map<string, TrayProjectGroup<T>>();
+  const put = (kind: string, heading: string, item: T) => {
+    const hit = groups.get(kind);
+    if (hit) hit.items.push(item);
+    else groups.set(kind, { kind, heading, items: [item] });
+  };
+  for (const item of items) {
+    if (item.kind === "new_project") {
+      put(TRAY_NEW_PROJECTS, "Projects the Hub doesn't have", item);
+      continue;
+    }
+    const v = readTrayItem(item);
+    const matterId = v.matterId || v.guessMatterId || v.wasMatterId;
+    const name = matterId ? nameOf(matterId) : undefined;
+    if (matterId && name) put(matterId, name, item);
+    else put(TRAY_NO_PROJECT, v.transaction ? `${v.transaction} (no Hub project yet)` : "No project named", item);
+  }
+  const rank = (g: TrayProjectGroup<T>) => (g.kind === TRAY_NEW_PROJECTS ? 0 : g.kind === TRAY_NO_PROJECT ? 2 : 1);
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.items.length - a.items.length || a.heading.localeCompare(b.heading));
+}
+
+// ---- My work (redesign, 1 Dec 2026)
+
+const sameWords = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether free text such as "Usama", "Usama Siddiqui" or "Usama / Boss" names this person. */
+export function namesPerson(text: string | null | undefined, fullName: string): boolean {
+  const person = fullName.trim().toLowerCase();
+  if (!text || !person) return false;
+  const first = person.split(/\s+/)[0];
+  return text
+    .toLowerCase()
+    .split(/[,;/&]|\band\b/)
+    .map((part) => part.trim())
+    .some((part) => part === person || part === first || (part.startsWith(first + " ") && person.startsWith(part)));
+}
+
+/**
+ * A person's open deliverables in two lists: those the sheet says are with them now, and those they are
+ * on the team of but someone else holds. Newest update first in each.
+ */
+export function myWork<R extends TransactionRowLike>(rows: R[], fullName: string): { withMe: R[]; withOthers: R[] } {
+  const open = rows.filter((r) => r.status !== "Closed");
+  const byUpdate = (a: R, b: R) => (b.latest_update_at ?? "").localeCompare(a.latest_update_at ?? "");
+  const withMe = open.filter((r) => namesPerson(r.currently_with, fullName)).sort(byUpdate);
+  const mine = new Set(withMe);
+  const withOthers = open.filter((r) => !mine.has(r) && (r.team ?? []).some((t) => sameWords(t ?? "", fullName) || namesPerson(t, fullName))).sort(byUpdate);
+  return { withMe, withOthers };
+}
+
+/** Everyone named on a team, for the "someone else" list. */
+export function teamNames(rows: TransactionRowLike[]): string[] {
+  return [...new Set(rows.flatMap((r) => (r.team ?? []).map((t) => (t ?? "").trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b));
+}

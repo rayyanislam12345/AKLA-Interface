@@ -41,7 +41,7 @@ export default function TransactionProjectPage() {
           </p>
           <p className="flex flex-wrap gap-x-5 gap-y-1 pt-1 text-sm">
             {questions > 0 && (
-              <Link to="/transactions/tray" className="underline underline-offset-2">
+              <Link to={`/transactions/tray?project=${matterId}`} className="underline underline-offset-2">
                 Needs a look · {questions}
               </Link>
             )}

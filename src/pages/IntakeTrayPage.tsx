@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { TrayProjectDialog } from "@/components/TrayProjectDialog";
 import { useToast } from "@/hooks/use-toast";
 import { friendlyError } from "@/lib/friendlyError";
 import { arrivedFromLine, formatDayMonth, personName } from "@/lib/intake";
-import { formatLongDate, formatShortDate, isOpenStatus, readTrayItem, type TrayItemView } from "@/lib/transactions";
+import { formatLongDate, formatShortDate, isOpenStatus, readTrayItem, type TrayItemView, groupTrayByProject } from "@/lib/transactions";
 import { useAcceptMessageLine, useAnswerTrayDocument, useNameProjectFromTray, type DocumentAnswer } from "@/hooks/useIntake";
 import { useMatters, type MatterListItem } from "@/hooks/useMatters";
 import {
@@ -33,19 +33,6 @@ const KIND_TITLES: Record<string, string> = {
 
 // The page's groups, in the order a person would clear them: a project the
 // Hub lacks first (documents wait on it), then documents, emails, agendas.
-const GROUPS: { kind: string; heading: string }[] = [
-  { kind: "new_project", heading: "Projects the Hub doesn't have" },
-  { kind: "document_unsure", heading: "Documents: the next version, or a new one?" },
-  { kind: "document_no_project", heading: "Documents with no project" },
-  { kind: "document_undone", heading: "Filings taken back" },
-  { kind: "message_unsure", heading: "Emails, not sure which row" },
-  { kind: "agenda_line_unsure", heading: "Agenda lines, not sure which row" },
-  { kind: "agenda_line_no_row", heading: "Agenda lines with no row" },
-  { kind: "time_no_row", heading: "Hours with no row" },
-  { kind: "excel_conflict", heading: "Changed on the Hub and in the sheet" },
-  { kind: "agenda_unreadable", heading: "Agendas the Hub couldn't read" },
-];
-const OTHER = "other";
 
 // With only a handful waiting, everything is open; beyond that only the first group is.
 const OPEN_ALL_UP_TO = 8;
@@ -374,13 +361,13 @@ export default function IntakeTrayPage() {
     return [...openRows.filter((r) => r.matter_id === matterId), ...openRows.filter((r) => r.matter_id !== matterId)];
   }, [openRows, pickFor]);
 
+  // By project, so whoever knows a project clears its questions in one sitting (?project=<id> opens one).
+  const [params] = useSearchParams();
+  const onlyProject = params.get("project") ?? "";
   const groups = useMemo(() => {
-    const known = new Set(GROUPS.map((g) => g.kind));
-    const all = [...GROUPS, { kind: OTHER, heading: "Other" }];
-    return all
-      .map((g) => ({ ...g, items: (items ?? []).filter((i) => (g.kind === OTHER ? !known.has(i.kind) : i.kind === g.kind)) }))
-      .filter((g) => g.items.length > 0);
-  }, [items]);
+    const all = groupTrayByProject(items ?? [], (id) => projectsById.get(id)?.name);
+    return onlyProject ? all.filter((g) => g.kind === onlyProject) : all;
+  }, [items, projectsById, onlyProject]);
 
   const run = async (item: TrayItem, work: () => Promise<unknown>, done: string, failed: string, description?: string) => {
     setBusyId(item.id);
@@ -423,12 +410,12 @@ export default function IntakeTrayPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link to="/transactions" className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <Link to={onlyProject ? `/transactions/p/${onlyProject}` : "/transactions"} className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-3.5 w-3.5" />
-          Transactions Hub
+          {onlyProject ? "Back to the project" : "Overview"}
         </Link>
         <h1 className="text-2xl font-semibold">Needs a look{count ? ` · ${count}` : ""}</h1>
-        <p className="text-muted-foreground">What arrived that the Hub could not place on its own, one kind at a time. Oldest first.</p>
+        <p className="text-muted-foreground">What the Hub could not place on its own, one project at a time. Claude tries again every hour; what is left needs a person.</p>
       </div>
 
       <LoadState isLoading={isLoading} error={error} onRetry={() => refetch()} what="the tray" isEmpty={!count} empty="Nothing needs a look. Everything that arrived found its place.">

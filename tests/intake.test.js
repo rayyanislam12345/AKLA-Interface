@@ -12,6 +12,7 @@ import {
   formatDayMonth,
   formatDayTime,
   groupArrivals,
+  digestArrivals,
   groupArrivalsByDay,
   karachiDayStartIso,
   matchesArrivedFilter,
@@ -225,4 +226,17 @@ test("the Needs a look helper's answer is its own arrival, named by the answer a
   ]);
   assert.equal(arrival.lead.id, 't1');
   assert.deepEqual(arrival.rest.map((a) => a.id), ['r1', 'u1']);
+});
+
+test('What the Hub did reads as a digest: per day, one line per project in counts', () => {
+  const a = (id, kind, at, matter, group) => ({ id, groupId: group || id, kind, createdAt: at, matterId: matter, projectName: matter === 'm1' ? 'M6 Motorway' : 'SKIM' });
+  const days = digestArrivals([
+    a('1', 'version_filed', '2026-11-30T06:00:00Z', 'm1', 'g1'), a('2', 'row_update', '2026-11-30T06:00:00Z', 'm1', 'g1'),
+    a('3', 'row_created', '2026-11-30T05:00:00Z', 'm1'), a('4', 'row_update', '2026-11-30T04:00:00Z', 'm2'),
+    a('5', 'tray_answered', '2026-11-29T04:00:00Z', 'm2'),
+  ]);
+  assert.deepEqual(days.map((d) => [d.key, d.total, d.projects.map((p) => `${p.name}: ${p.words}`)]), [
+    ['2026-11-30', 3, ['M6 Motorway: 1 document · 1 update · 1 new deliverable', 'SKIM: 1 update']],
+    ['2026-11-29', 1, ['SKIM: 1 question answered']],
+  ]);
 });

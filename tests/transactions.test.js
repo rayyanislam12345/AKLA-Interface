@@ -16,6 +16,10 @@ import {
   karachiDateKey,
   readTrayItem,
   groupByWeek,
+  myWork,
+  namesPerson,
+  teamNames,
+  groupTrayByProject,
   summariseProjects,
   isGoneQuiet,
   lastUpdateWords,
@@ -325,4 +329,26 @@ test('the Overview: projects newest first with their With Boss count, and what h
   assert.equal(isGoneQuiet(rows[2], now), false);         // with the client: not ours to chase
   assert.deepEqual(lastUpdateWords(rows[0], now), { text: 'today', quiet: false });
   assert.equal(lastUpdateWords(rows[1], now).text, 'quiet 51 days');
+});
+
+test('Needs a look is grouped by project: new projects first, then the busiest project', () => {
+  const item = (kind, matter, extra = {}) => ({ kind, payload: { matter_id: matter, ...extra }, guess: null });
+  const groups = groupTrayByProject(
+    [item('message_unsure', 'm1'), item('agenda_line_unsure', undefined, { transaction: 'Aqua' }), item('message_unsure', 'm2'),
+      item('message_unsure', 'm2'), item('new_project', undefined)],
+    (id) => ({ m1: 'M6 Motorway', m2: 'SKIM' })[id]);
+  assert.deepEqual(groups.map((g) => [g.heading, g.items.length]),
+    [["Projects the Hub doesn't have", 1], ['SKIM', 2], ['M6 Motorway', 1], ['Aqua (no Hub project yet)', 1]]);
+});
+
+test('My work: what is with me now, and what I am on that someone else holds', () => {
+  const r = (deliverable, team, withWhom, at) => ({ client: 'C', project: 'P', deliverable, status: 'In Progress', team, currently_with: withWhom, latest_update_at: at, created_at: at, latest_update: null });
+  const rows = [r('A', ['Umer Maroof'], 'Umer', '2026-11-25T00:00:00Z'), r('B', ['Umer Maroof', 'Moiz Ali Khan'], 'Moiz Ali Khan', '2026-11-30T00:00:00Z'),
+    r('C', ['Usama Siddiqui'], 'Usama / Boss', '2026-11-20T00:00:00Z'), r('D', [], 'Umer Maroof', '2026-11-28T00:00:00Z')];
+  const mine = myWork(rows, 'Umer Maroof');
+  assert.deepEqual(mine.withMe.map((x) => x.deliverable), ['D', 'A']);
+  assert.deepEqual(mine.withOthers.map((x) => x.deliverable), ['B']);
+  assert.equal(namesPerson('Usama / Boss', 'Usama Siddiqui'), true);
+  assert.equal(namesPerson('Umer Maroof', 'Usama Siddiqui'), false);
+  assert.deepEqual(teamNames(rows), ['Moiz Ali Khan', 'Umer Maroof', 'Usama Siddiqui']);
 });

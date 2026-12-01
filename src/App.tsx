@@ -17,6 +17,7 @@ import IntakeTrayPage from "./pages/IntakeTrayPage";
 import TransactionDeliverablePage from "./pages/TransactionDeliverablePage";
 import TransactionProjectPage from "./pages/TransactionProjectPage";
 import TransactionsOverviewPage from "./pages/TransactionsOverviewPage";
+import TransactionsMinePage from "./pages/TransactionsMinePage";
 import ArrivedPage from "./pages/ArrivedPage";
 import MatterWorkspacePage from "./pages/MatterWorkspacePage";
 import AssistantSearchPage from "./pages/AssistantSearchPage";
@@ -90,6 +91,7 @@ const App = () => {
                     }
                   />
                   <Route path="/transactions" element={<ProtectedRoute><AppLayout><TransactionsOverviewPage /></AppLayout></ProtectedRoute>} />
+                  <Route path="/transactions/mine" element={<ProtectedRoute><AppLayout><TransactionsMinePage /></AppLayout></ProtectedRoute>} />
                   <Route path="/transactions/all" element={<ProtectedRoute><AppLayout><TransactionsPage /></AppLayout></ProtectedRoute>} />
                   <Route path="/transactions/p/:matterId" element={<ProtectedRoute><AppLayout><TransactionProjectPage /></AppLayout></ProtectedRoute>} />
                   <Route path="/transactions/tray" element={<ProtectedRoute><AppLayout><IntakeTrayPage /></AppLayout></ProtectedRoute>} />
