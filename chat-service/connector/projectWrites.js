@@ -37,7 +37,11 @@
 // is refused.
 
 import { randomUUID } from "node:crypto";
-import { READ_ONLY_REFUSAL, READ_SCOPE, WRITE_SCOPE, hasScope } from "./oauth.js";
+import { READ_SCOPE, WRITE_SCOPE, hasScope } from "./oauth.js";
+
+// The connector no longer saves (2 Dec 2026); this module serves the Hub's own
+// chat (server.js hubWrites). A caller whose scope lacks hub:write is refused.
+const READ_ONLY_REFUSAL = "This sign-in is read-only: nothing can be saved into projects from it.";
 import { DEFAULT_HUB_URL, hubBase, hubLink } from "./hubLinks.js";
 
 export const BUCKET = "matter-documents";
