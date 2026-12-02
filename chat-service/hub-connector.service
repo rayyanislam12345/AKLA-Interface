@@ -1,5 +1,5 @@
 [Unit]
-Description=AKLA Hub connector for claude.ai (MCP server with its own OAuth: reads the Hub; saves new versions into projects after asking, recorded, never deletes)
+Description=AKLA Hub connector for claude.ai (MCP server with its own OAuth; read-only: the firm's rules, standards, precedents, law and project documents for Claude's work in the chat)
 After=network.target
 
 [Service]
