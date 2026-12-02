@@ -205,6 +205,11 @@ class SupabaseClient:
             "Authorization": f"Bearer {self._get_session_token()}",
             "Content-Type": "application/json",
         }
+        # No auto-retry: ingest-documents inserts its chunks before it answers,
+        # so a call that times out on our side has usually already succeeded
+        # server-side, and a retry writes every chunk a second time. Found in
+        # the library as whole documents present four times over (one call,
+        # three retries). A failure here is retried deliberately, after a look.
         resp = _request_with_retry(
             "POST",
             f"{self.functions_url}/ingest-documents",
@@ -217,6 +222,7 @@ class SupabaseClient:
                 "isPrecedent": is_precedent,
                 "isStatute": is_statute,
             },
-            timeout=180,
+            timeout=600,
+            max_attempts=1,
         )
         return resp.json()
