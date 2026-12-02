@@ -8,9 +8,7 @@
 // (document_versions.card: the summary, parties, key dates and statutes the
 // index worker writes for every version the Hub has read) and the Acts
 // marked relevant to the project (matter_relevant_laws). Nothing on the Hub
-// shows the card as a list today. find_document_by_title is the AI
-// workspace's ⌘K search (src/lib/aiSearch.ts, src/hooks/useAiSearch.ts):
-// a plain "contains" match on document titles and project names.
+// shows the card as a list today.
 //
 // Both tools read through the service role; the connector has established
 // that the caller is a firm member, which is the Hub's rule for every
@@ -72,7 +70,7 @@ function cardLines(card, indent) {
 }
 
 export default ({ supabase, helpers }) => {
-  const { needProject, open } = helpers;
+  const { needProject } = helpers;
 
   /** Whether the signed-in lawyer has starred this project. */
   async function starredBy(userId, matterId) {
@@ -93,7 +91,7 @@ export default ({ supabase, helpers }) => {
       title: "Overview of a project",
       description: `One page on a project: its name, client and sector; the standing instructions the firm keeps for it on the Hub (facts and wishes established in earlier work, to follow in anything you draft or answer for it); the Acts marked relevant to it; and every document with its latest version's id, whether the Hub has read it, and its index card (summary, parties, key dates, statutes mentioned). Call it first when asked to brief on, draft for or answer about a project, then read_document or search_project_documents for the text. Documents are shown ${OVERVIEW_PAGE} at a time, from the ${MAX_DOCUMENTS} a project can list; the reply says where to continue.`,
       inputSchema: {
-        projectId: z.string().describe("The project's id, from list_projects or find_document_by_title."),
+        projectId: z.string().describe("The project's id, from list_projects."),
         from: z.number().int().min(0).optional().describe("Which document to start the list at (0-based). Default 0."),
       },
       async run(input, ctx) {
@@ -129,7 +127,7 @@ export default ({ supabase, helpers }) => {
         }
 
         const out = [];
-        out.push(`${projectLine(matter)}${starred ? "; starred by you" : ""}`, `projectId: ${matter.id}`, open("project", matter.id));
+        out.push(`${projectLine(matter)}${starred ? "; starred by you" : ""}`, `projectId: ${matter.id}`);
 
         out.push("", "STANDING INSTRUCTIONS");
         const content = String(context?.content ?? "").trim();
@@ -161,7 +159,7 @@ export default ({ supabase, helpers }) => {
               const count = d.versions.length;
               const flags = [...new Set([v.is_ai_generated ? "AI draft" : null, v.label ? v.label : null, readState(v)].filter(Boolean))];
               lines.push(`${head}; ${count} version${count === 1 ? "" : "s"}, latest v${v.version_number}${v.file_name ? ` ${v.file_name}` : ""}, saved ${when(v.created_at)} [${flags.join(", ")}]`);
-              lines.push(`  versionId: ${v.id}`, `  ${open("version", v.id)}`);
+              lines.push(`  versionId: ${v.id}`);
               const card = cardLines(cards.get(v.id), "  ");
               if (card.length) lines.push(...card);
               else lines.push(v.indexing_status === "indexed" ? "  Index card: not written." : "  Index card: not written yet (the Hub has not read this file).");
@@ -175,57 +173,6 @@ export default ({ supabase, helpers }) => {
           if (from > 0 || end < docs.length) out.push(`Showing documents ${from + 1}–${end} of ${docs.length}.`);
           out.push(...blocks);
           if (end < docs.length) out.push(`[${docs.length - end} more document${docs.length - end === 1 ? "" : "s"}: call get_project_overview again with from: ${end}.]`);
-        }
-        return out.join("\n");
-      },
-    },
-    {
-      name: "find_document_by_title",
-      title: "Find a document by its title",
-      description: `Find project documents, and projects, whose title contains some words (case does not matter): the way to get a document's id when you know what it is called, e.g. "term sheet" or "concession agreement". Give projectId to look within one project; without it the whole Hub is searched and matching project names are listed too. Returns up to ${FIND_LIMIT} documents, each with its project, its latest version's id (what read_document and get_document_summary take) and its Hub page. It matches titles only; search_project_documents looks inside the documents' text.`,
-      inputSchema: {
-        query: z.string().describe("Words from the title, e.g. \"term sheet\"."),
-        projectId: z.string().optional().describe("Optional: a project's id, to look only within it."),
-      },
-      async run(input) {
-        const query = str(input.query, 200);
-        if (!query) throw new Error("Some words from the title are needed.");
-        const matter = input.projectId != null && String(input.projectId).trim() ? await needProject(input) : null;
-        const pattern = likePattern(query);
-
-        let q = supabase
-          .from("matter_documents")
-          .select("id, title, status, matter_id, matter:matters(id, name), document_type:document_types(name), versions:document_versions(id, version_number, file_name, is_ai_generated, indexing_status)")
-          .ilike("title", pattern);
-        if (matter) q = q.eq("matter_id", matter.id);
-        const { data: docRows, error: docsError } = await q.order("title", { ascending: true }).limit(FIND_LIMIT);
-        if (docsError) throw new Error(`Could not search the document titles: ${docsError.message}`);
-        const docs = docRows ?? [];
-
-        let projects = [];
-        if (!matter) {
-          const { data, error } = await supabase.from("matters").select("id, name, status, sector, matter_type, client:clients(name)").ilike("name", pattern).order("name", { ascending: true }).limit(FIND_LIMIT);
-          if (error) throw new Error(`Could not search the project names: ${error.message}`);
-          projects = data ?? [];
-        }
-
-        const where = matter ? ` in ${matter.name}` : " on the Hub";
-        if (!docs.length && !projects.length) return `No document${matter ? "" : " or project"} title contains “${query}”${where}. Try fewer or other words; search_project_documents looks inside a project's documents.`;
-
-        const out = [];
-        out.push(`${docs.length === FIND_LIMIT ? `The first ${FIND_LIMIT}` : docs.length} document${docs.length === 1 ? "" : "s"} whose title contains “${query}”${where}${docs.length === FIND_LIMIT ? " (there may be more: give more words)" : ""}:`, "");
-        if (!docs.length) out.push("(none)");
-        for (const d of docs) {
-          const v = latestVersion(d.versions);
-          const head = `- ${d.title}${d.document_type?.name ? ` (${d.document_type.name})` : ""}${d.status ? ` — ${String(d.status).replace(/_/g, " ")}` : ""}; project ${d.matter?.name ?? "unknown"}`;
-          out.push(head, `  projectId: ${d.matter_id}`, `  documentId: ${d.id}`);
-          if (!v) { out.push("  no versions saved", `  ${open("project", d.matter_id)}`); continue; }
-          const flags = [v.is_ai_generated ? "AI draft" : null, readState(v)].filter(Boolean);
-          out.push(`  latest v${v.version_number}${v.file_name ? ` ${v.file_name}` : ""} of ${d.versions.length} [${flags.join(", ")}]`, `  versionId: ${v.id}`, `  ${open("version", v.id)}`);
-        }
-        if (projects.length) {
-          out.push("", `Project${projects.length === 1 ? "" : "s"} whose name contains “${query}”:`, "");
-          for (const m of projects) out.push(`- ${projectLine(m)}`, `  projectId: ${m.id}`, `  ${open("project", m.id)}`);
         }
         return out.join("\n");
       },

@@ -9,8 +9,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../connector/app.js';
 import { createMemoryStore } from '../connector/store.js';
-import { createHubTools, loadToolModules, BUILT_IN_TOOL_NAMES, ALL_TOOL_NAMES, WRITE_TOOL_NAMES, MAX_RESULT_CHARS } from '../connector/tools.js';
-import { registerClient, issueCode, exchangeToken, DEFAULT_SCOPE, READ_SCOPE, READ_ONLY_REFUSAL } from '../connector/oauth.js';
+import { createHubTools, loadToolModules, BUILT_IN_TOOL_NAMES, ALL_TOOL_NAMES, MAX_RESULT_CHARS } from '../connector/tools.js';
+import { registerClient, issueCode, exchangeToken, DEFAULT_SCOPE, READ_SCOPE, WRITE_SCOPE } from '../connector/oauth.js';
 import { createHash, randomBytes } from 'node:crypto';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -58,8 +58,9 @@ async function start() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = new URL(`http://127.0.0.1:${server.address().port}/mcp`);
   const token = await signedInToken(store);
-  const readToken = await signedInToken(store, READ_SCOPE);
-  return { store, url, token, readToken, close: () => new Promise((r) => server.close(r)) };
+  // A token from before 2 Dec 2026, when a sign-in could carry hub:write.
+  const oldToken = await signedInToken(store, `${READ_SCOPE} ${WRITE_SCOPE}`);
+  return { store, url, token, oldToken, close: () => new Promise((r) => server.close(r)) };
 }
 
 const connect = async (url, token) => {
@@ -74,28 +75,22 @@ test('initialize, list the tools and call them through the SDK client', async ()
   try {
     const client = await connect(t.url, t.token);
     assert.equal(client.getServerVersion()?.name, 'AKLA Hub');
-    assert.match(client.getInstructions() ?? '', /^Access to AKLA's Project Hub/);
+    assert.match(client.getInstructions() ?? '', /^AKLA's Project Hub, read-only: /);
     assert.match(client.getInstructions() ?? '', /Call get_firm_rules once at the start/);
-    assert.match(client.getInstructions() ?? '', /Saving: the tools marked as not read-only save a new version/, 'a sign-in with hub:write is told what saving means');
-    assert.match(client.getInstructions() ?? '', /nothing here can delete anything/);
+    assert.match(client.getInstructions() ?? '', /Nothing here saves, files or changes anything in the Hub: write the document or the answer in the chat, whole/, 'every sign-in is told the connector only reads');
+    assert.doesNotMatch(client.getInstructions() ?? '', /Open in Hub|fill_standard_to_project|save_draft_to_project|upload_file_to_project/);
     const { tools } = await client.listTools();
     const names = tools.map((x) => x.name);
     assert.deepEqual(names.slice(0, 8), ['search_law_library', 'read_act_section', 'search_precedents', 'list_projects', 'list_project_documents', 'search_project_documents', 'read_document', 'get_document_summary']);
     assert.deepEqual(names.slice(0, 8), [...BUILT_IN_TOOL_NAMES]);
-    // The loaded modules' tools follow. This sign-in carries hub:write, so
-    // the slice 2 write tools are listed too, each marked so claude.ai asks
-    // first (owner decision 5); everything else is read-only.
+    // The loaded modules' tools follow, every one read-only: since 2 Dec
+    // 2026 the connector has no write tools, so claude.ai never asks first.
     assert.ok(names.includes('get_firm_rules'));
     assert.equal(new Set(names).size, names.length);
     assert.deepEqual(names, [...ALL_TOOL_NAMES], 'claude.ai sees every tool, in registration order');
-    assert.deepEqual(names.filter((n) => WRITE_TOOL_NAMES.includes(n)), [...WRITE_TOOL_NAMES], 'every write tool is listed, in order');
     for (const x of tools) {
-      if (WRITE_TOOL_NAMES.includes(x.name)) {
-        assert.equal(x.annotations?.readOnlyHint, false, `${x.name} writes`);
-        assert.equal(x.annotations?.destructiveHint, true, `${x.name} always prompts`);
-      } else {
-        assert.equal(x.annotations?.readOnlyHint, true, `${x.name} is read-only`);
-      }
+      assert.equal(x.annotations?.readOnlyHint, true, `${x.name} is read-only`);
+      assert.equal(x.annotations?.destructiveHint, false, `${x.name} never prompts`);
     }
     const read = tools.find((x) => x.name === 'read_document');
     assert.deepEqual(read.inputSchema.required, ['versionId']);
@@ -130,20 +125,21 @@ test('initialize, list the tools and call them through the SDK client', async ()
   } finally { await t.close(); }
 });
 
-test('a read-only sign-in lists every read tool and no write tool; calling one anyway gets one sentence', async () => {
+test('a sign-in from before 2 Dec 2026 that still carries hub:write sees the same read-only tools, and a write tool it remembers is unknown', async () => {
   const t = await start();
   try {
-    const client = await connect(t.url, t.readToken);
-    assert.match(client.getInstructions() ?? '', /This sign-in is read-only/);
+    const client = await connect(t.url, t.oldToken);
+    assert.match(client.getInstructions() ?? '', /^AKLA's Project Hub, read-only: /, 'the scope changes nothing');
     const { tools } = await client.listTools();
     const names = tools.map((x) => x.name);
-    assert.deepEqual(names, ALL_TOOL_NAMES.filter((n) => !WRITE_TOOL_NAMES.includes(n)), 'the write tools are hidden, the rest are in order');
+    assert.deepEqual(names, [...ALL_TOOL_NAMES], 'the same list as every other sign-in: there are no write tools to add');
     for (const x of tools) assert.equal(x.annotations?.readOnlyHint, true, `${x.name} is read-only`);
-    for (const name of WRITE_TOOL_NAMES) {
-      // Every write tool's required fields are here (zod drops the ones a tool does not take), so the refusal, not a schema error, is what comes back.
-      const refused = await client.callTool({ name, arguments: { projectId: P1, versionId: P1, runId: P1, documentId: P1, documentTypeId: P1, title: 'x', fileName: 'x.docx', text: 'x', markdown: 'x', content: 'x', label: 'x', status: 'drafting', templateHash: 'a'.repeat(64), fileHash: 'a'.repeat(64), ops: [{ op: 'replace', p: 1, expected: 'x', text: 'y' }] } });
-      assert.equal(refused.isError, true, `${name} is refused`);
-      assert.equal(refused.content[0].text, READ_ONLY_REFUSAL);
+    for (const name of ['save_draft_to_project', 'fill_standard_to_project', 'upload_file_to_project', 'apply_tracked_changes', 'start_review']) {
+      assert.ok(!names.includes(name), `${name} is gone`);
+      // An old conversation that calls one gets the SDK's own "not found" as an error result, not a refusal sentence: nothing here knows the tool.
+      const unknown = await client.callTool({ name, arguments: { projectId: P1 } });
+      assert.equal(unknown.isError, true, `${name} is unknown to the server`);
+      assert.match(unknown.content[0].text, /not found/i);
     }
     await client.close();
   } finally { await t.close(); }

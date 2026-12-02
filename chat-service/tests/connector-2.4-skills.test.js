@@ -7,8 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHubTools, loadToolModules, BUILT_IN_TOOL_NAMES, MAX_RESULT_CHARS, MAX_READ_CHARS, DEFAULT_READ_CHARS } from '../connector/tools.js';
-import { DEFAULT_HUB_URL } from '../connector/hubLinks.js';
-import skills, { skillsLink, openSkills, filesOf, instructionsOf, personName, skillText, SKILLS_PAGE_CHARS, MAX_FILES_SHOWN, MAX_SKILLS } from '../connector/tools/skills.js';
+import skills, { filesOf, instructionsOf, personName, skillText, SKILLS_PAGE_CHARS, MAX_FILES_SHOWN, MAX_SKILLS } from '../connector/tools/skills.js';
 
 const U1 = '11111111-1111-4111-8111-111111111111';
 const U2 = '22222222-2222-4222-8222-222222222222';
@@ -79,7 +78,7 @@ test('the two skills tools register after the built-in eight, read-only, through
     assert.match(t.description, /Read-only; it changes nothing\./, `${t.name} says what it changes`);
     assert.ok(t.inputSchema && typeof t.inputSchema === 'object', `${t.name} has an input schema`);
   }
-  for (const t of skills({ supabase: null, hubUrl: null })) {
+  for (const t of skills({ supabase: null })) {
     assert.notEqual(t.write, true, `${t.name} is not a write tool`);
     assert.ok(t.annotations === undefined || t.annotations.readOnlyHint === true, `${t.name} stays read-only (app.js marks a tool without annotations so)`);
   }
@@ -90,9 +89,7 @@ test('the two skills tools register after the built-in eight, read-only, through
   assert.equal(new Set(names).size, names.length, 'no name twice');
 });
 
-test('the pure helpers: the Hub link, the files of a zip skill, the instructions without front matter, a person\'s name', () => {
-  assert.equal(skillsLink(), `${DEFAULT_HUB_URL}/ai`);
-  assert.equal(openSkills('https://hub.test/'), 'Open in Hub: https://hub.test/ai');
+test('the pure helpers: the files of a zip skill, the instructions without front matter, a person\'s name', () => {
   const [agenda, , memo, pasted, empty] = fixtures().ai_skills;
   assert.deepEqual(filesOf(agenda), ['references/format.md', 'scripts/build_agenda.py', 'templates/Daily-Agenda-AKLA.docx'], 'the skill folder and SKILL.md are left out, the rest in name order');
   assert.deepEqual(filesOf(memo), []);
@@ -122,17 +119,17 @@ test('the pure helpers: the Hub link, the files of a zip skill, the instructions
   ].join('\n'), 'no description line without one, no name without a person');
 });
 
-test('list_skills lists every skill by name with its id, kind, result, who added it and when, and one Hub link', async () => {
-  const { run, supabase } = tools({ hubUrl: 'https://hub.test' });
+test('list_skills lists every skill by name with its id, kind, result, who added it and when', async () => {
+  const { run, supabase } = tools();
   const out = await run('list_skills', {});
-  assert.match(out, /^5 skills on the Hub, by name: 2 uploaded as Claude skills, 3 written in the Hub; 1 produces a document\. read_skill gives a skill's instructions\.\nOpen in Hub: https:\/\/hub\.test\/ai\n/);
+  assert.match(out, /^5 skills on the Hub, by name: 2 uploaded as Claude skills, 3 written in the Hub; 1 produces a document\. read_skill gives a skill's instructions\.\n/);
   const names = [...out.matchAll(/^- (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(names, ['Empty skill', 'Notes memo', 'Pasted skill', 'akla-daily-agenda', 'akla-dd-format'], 'the database\'s name order');
   assert.match(out, new RegExp(`- akla-daily-agenda\\n  skillId: ${S_AGENDA}\\n  Write an AKLA employee's[^\\n]+\\n  uploaded as a Claude skill \\(\\.zip\\), with 3 files \\(scripts, references or templates that run only in the Hub\\); answers in the chat\\n  by Rayyan Islam, added 2 Oct 2026\\n`));
   assert.match(out, new RegExp(`- akla-dd-format\\n  skillId: ${S_DD}\\n  Clean up[^\\n]+\\n  uploaded as a Claude skill \\(\\.zip\\); answers in the chat\\n  by associate@akla\\.test, added 20 Sept 2026, changed 11 Oct 2026\\n`), 'a zip with only its SKILL.md names no files; a person without a full name is their email; a later change is dated');
   assert.match(out, new RegExp(`- Notes memo\\n  skillId: ${S_MEMO}\\n  A short "Notes On" memo in house format\\.\\n  written in the Hub; produces a document \\(a memo or draft the Hub saves as Word\\)\\n  added 16 Sept 2026\\n`), 'no profile row, no name; a same-day update is not a change');
   assert.match(out, /- Empty skill\n  skillId: [^\n]+\n  Nothing in it yet\.\n  written in the Hub; answers in the chat\n  by Rayyan Islam, added 10 Oct 2026\n/);
-  assert.equal((out.match(/Open in Hub:/g) ?? []).length, 1, 'skills have one page on the Hub');
+  assert.doesNotMatch(out, /Open in Hub/, 'ids, not addresses: read_skill takes the skillId');
   assert.match(out, /\n\n\[End of the list\.\]$/);
   assert.deepEqual(supabase.calls, [
     'ai_skills: id, name, description, kind, produces_document, skill_files, created_by, created_at, updated_at',
@@ -143,8 +140,8 @@ test('list_skills lists every skill by name with its id, kind, result, who added
 });
 
 test('list_skills: no skills, a failing profiles read, and a failing skills read', async () => {
-  const empty = tools({ hubUrl: 'https://hub.test' }, { ai_skills: [] });
-  assert.equal(await empty.run('list_skills', {}), 'The firm has no skills on the Hub yet. An admin adds one in the Hub\'s Skills dialog.\nOpen in Hub: https://hub.test/ai');
+  const empty = tools({}, { ai_skills: [] });
+  assert.equal(await empty.run('list_skills', {}), 'The firm has no skills on the Hub yet. An admin adds one in the Hub\'s Skills dialog.');
   assert.equal(empty.supabase.calls.length, 1, 'no people asked for when there is nobody');
   const noProfiles = tools({}, fixtures(), { profiles: 'permission denied' });
   const out = await noProfiles.run('list_skills', {});
@@ -158,7 +155,7 @@ test('list_skills: no skills, a failing profiles read, and a failing skills read
 test('list_skills pages by a character budget from the skill number asked, under the result cap, and says where it continues', async () => {
   const rows = Array.from({ length: 120 }, (_, i) => ({ id: `s${String(i).padStart(3, '0')}`, name: `Skill ${String(i).padStart(3, '0')}`, description: `${'A description of what the skill is for and when to use it. '.repeat(8)}`, kind: i % 3 ? 'instructions' : 'claude_skill', produces_document: i % 2 === 0, instructions: 'x', skill_files: [], created_by: U1, created_at: '2026-10-02T06:00:00Z', updated_at: '2026-10-02T06:00:00Z' }));
   assert.ok(rows.length <= MAX_SKILLS);
-  const { run } = tools({ hubUrl: 'https://hub.test' }, { ai_skills: rows, profiles: fixtures().profiles });
+  const { run } = tools({}, { ai_skills: rows, profiles: fixtures().profiles });
   const page1 = await run('list_skills', {});
   assert.match(page1, /^120 skills on the Hub, by name: 40 uploaded as Claude skills, 80 written in the Hub; 60 produce a document\./);
   assert.doesNotMatch(page1, /Skills 1 to 120/, 'the first page does not say where it starts');
@@ -182,8 +179,8 @@ test('list_skills pages by a character budget from the skill number asked, under
   assert.match(beyond, /Skills 120 to 120\.\n[\s\S]*- Skill 119\n[\s\S]*\[End of the list\.\]$/, 'past the end, the last skill');
 });
 
-test('read_skill reads the instructions in slices with the skill\'s head, its files, the Hub link and where to continue', async () => {
-  const { run, supabase } = tools({ hubUrl: 'https://hub.test' });
+test('read_skill reads the instructions in slices with the skill\'s head, its files and where to continue', async () => {
+  const { run, supabase } = tools();
   const out = await run('read_skill', { skillId: S_AGENDA });
   const headEnd = out.indexOf('\n\nINSTRUCTIONS:\n\n');
   assert.ok(headEnd > 0);
@@ -191,7 +188,6 @@ test('read_skill reads the instructions in slices with the skill\'s head, its fi
     'The firm\'s skill "akla-daily-agenda", uploaded as a Claude skill (.zip), by Rayyan Islam, added 2 Oct 2026; answers in the chat.',
     'What it is for: Write an AKLA employee\'s end-of-day Daily Agenda and Daily Timesheet as a Word file in the firm\'s exact format.',
     'Files in the skill (3; they run only in the Hub, where the skill runs in Anthropic\'s sandbox): references/format.md, scripts/build_agenda.py, templates/Daily-Agenda-AKLA.docx.',
-    'Open in Hub: https://hub.test/ai',
     `Characters 1–${SKILL_MD_BODY.length.toLocaleString('en')} of ${SKILL_MD_BODY.length.toLocaleString('en')}.`,
   ].join('\n'));
   assert.equal(out.slice(headEnd), `\n\nINSTRUCTIONS:\n\n${SKILL_MD_BODY}\n\n[End of the instructions.]`);
@@ -203,7 +199,7 @@ test('read_skill reads the instructions in slices with the skill\'s head, its fi
 
   // A long skill comes in slices of up to MAX_READ_CHARS.
   const p1 = await run('read_skill', { skillId: S_DD });
-  assert.match(p1, /^The firm's skill "akla-dd-format", uploaded as a Claude skill \(\.zip\), by associate@akla\.test, added 20 Sept 2026, changed 11 Oct 2026; answers in the chat\.\nWhat it is for: Clean up[^\n]+\nOpen in Hub: https:\/\/hub\.test\/ai\n/);
+  assert.match(p1, /^The firm's skill "akla-dd-format", uploaded as a Claude skill \(\.zip\), by associate@akla\.test, added 20 Sept 2026, changed 11 Oct 2026; answers in the chat\.\nWhat it is for: Clean up[^\n]+\n/);
   assert.doesNotMatch(p1, /Files in the skill/, 'a zip holding only SKILL.md lists no files');
   assert.match(p1, new RegExp(`\\nCharacters 1–${DEFAULT_READ_CHARS.toLocaleString('en')} of ${longInstructions.length.toLocaleString('en')}\\.\\n\\nINSTRUCTIONS:\\n\\n1\\. Audit`));
   assert.match(p1, new RegExp(`\\n\\n\\[The instructions continue: call read_skill again with from: ${DEFAULT_READ_CHARS}\\.\\]$`));
@@ -220,12 +216,11 @@ test('read_skill reads the instructions in slices with the skill\'s head, its fi
 });
 
 test('read_skill: a Hub-written skill, a pasted SKILL.md shown without its front matter, an empty one, and the refusals', async () => {
-  const { run } = tools({ hubUrl: 'https://hub.test' });
+  const { run } = tools();
   const memo = await run('read_skill', { skillId: S_MEMO });
   assert.equal(memo, [
     'The firm\'s skill "Notes memo", written in the Hub, added 16 Sept 2026; produces a document (a memo or draft the Hub saves as Word).',
     'What it is for: A short "Notes On" memo in house format.',
-    'Open in Hub: https://hub.test/ai',
     'Characters 1–93 of 93.',
     '',
     'INSTRUCTIONS:',
@@ -235,10 +230,10 @@ test('read_skill: a Hub-written skill, a pasted SKILL.md shown without its front
     '[End of the instructions.]',
   ].join('\n'));
   const pasted = await run('read_skill', { skillId: S_PASTED });
-  assert.match(pasted, /^The firm's skill "Pasted skill", written in the Hub, added 18 Sept 2026; answers in the chat\.\nOpen in Hub: /, 'no description line without one, no name without a person');
+  assert.match(pasted, /^The firm's skill "Pasted skill", written in the Hub, added 18 Sept 2026; answers in the chat\.\n/, 'no description line without one, no name without a person');
   assert.match(pasted, /\n\nINSTRUCTIONS:\n\nThe body after the front matter\.\n\n\[End of the instructions\.\]$/);
   assert.doesNotMatch(pasted, /pasted-skill|Folded over/, 'the front matter is not shown');
-  assert.equal(await run('read_skill', { skillId: S_EMPTY }), 'The firm\'s skill "Empty skill", written in the Hub, by Rayyan Islam, added 10 Oct 2026; answers in the chat.\nWhat it is for: Nothing in it yet.\nOpen in Hub: https://hub.test/ai\n\nThe skill holds no instructions text.');
+  assert.equal(await run('read_skill', { skillId: S_EMPTY }), 'The firm\'s skill "Empty skill", written in the Hub, by Rayyan Islam, added 10 Oct 2026; answers in the chat.\nWhat it is for: Nothing in it yet.\n\nThe skill holds no instructions text.');
   await assert.rejects(run('read_skill', { skillId: S_NONE }), /^Error: There is no skill with that id\. list_skills gives them\.$/);
   await assert.rejects(run('read_skill', { skillId: 'akla-daily-agenda' }), /^Error: skillId must be a skill id \(a UUID\)\. list_skills gives them\.$/);
   await assert.rejects(run('read_skill', {}), /skillId must be a skill id/);

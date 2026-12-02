@@ -16,7 +16,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { zipSync, strToU8 } from 'fflate';
 import { createHubTools, loadToolModules, BUILT_IN_TOOL_NAMES, MAX_RESULT_CHARS } from '../connector/tools.js';
-import { DEFAULT_HUB_URL } from '../connector/hubLinks.js';
 import fillStandard, { createStandardLoader, clearStandardCache, pageOfListing, fillListing, blankCounts, parseRange, rangeListing, standardRows, CONNECTOR_FILL_NOTE, STANDARD_CACHE_MS, BUCKET, MAX_RANGE } from '../connector/tools/fillStandard.js';
 import { inspectDocx, OPS_PROTOCOL, MAX_LISTING_CHARS } from '../docxAgent.js';
 import { FILL_INSTRUCTIONS, FILL_DIRECT_NOTE } from '../firmRules.js';
@@ -164,14 +163,17 @@ test('the first page is the Hub\'s own placeholder view, with the fill instructi
   assert.ok(supabase.selected.every((s) => s.table !== 'document_type_templates' || !/content_html/.test(s.cols)), 'content_html (the whole standard as HTML) is never pulled');
   assert.ok(out.includes(`templateHash: ${sha(SMALL)}`), 'the sha256 of the bytes as stored, for the fill tool to echo');
   assert.ok(out.includes(`Standard snapshot: ${SNAP} (filed 1 Oct 2026)`), 'the pinned document_template_versions row');
-  assert.ok(out.includes(`Open in Hub: ${DEFAULT_HUB_URL}/precedent-library/standardize/${T_CA}`));
+  assert.doesNotMatch(out, /Open in Hub/, 'no address: the draft is written in the chat, not filed');
   // The very words server.js prompts with, then the format rules, the protocol and the connector's own note.
   assert.ok(out.includes(`FILL INSTRUCTIONS (the Hub's own, for a draft from this standard):\n${FILL_INSTRUCTIONS}\n\nHow the standard is formatted: Clauses are numbered 1, 1.1, 1.1.1; body Arial 11.`));
   assert.ok(out.includes(OPS_PROTOCOL));
   assert.ok(out.includes(FILL_DIRECT_NOTE));
   assert.ok(out.includes(CONNECTOR_FILL_NOTE));
   assert.ok(out.indexOf(FILL_INSTRUCTIONS) < out.indexOf(OPS_PROTOCOL) && out.indexOf(OPS_PROTOCOL) < out.indexOf(FILL_DIRECT_NOTE) && out.indexOf(FILL_DIRECT_NOTE) < out.indexOf(CONNECTOR_FILL_NOTE));
-  assert.match(CONNECTOR_FILL_NOTE, /fill_standard_to_project/);
+  // Since 2 Dec 2026 nothing is filed from claude.ai: the note says so, and names no fill tool.
+  assert.doesNotMatch(CONNECTOR_FILL_NOTE, /fill_standard_to_project/);
+  assert.match(CONNECTOR_FILL_NOTE, /do not try to file anything: this connector only reads/);
+  assert.match(CONNECTOR_FILL_NOTE, /write the filled document yourself in the chat, paragraph by paragraph as the standard reads/);
   // A Concession Agreement has its decisions, style sheet and clause list from the data files, by its name (draftChecks.js).
   assert.match(out, /This type has a drafting questionnaire: before any fill/);
   assert.match(out, /\nHOW THE FIRM WRITES \(every document; a lawyer may ask for an exception\):\n/);
@@ -179,8 +181,7 @@ test('the first page is the Hub\'s own placeholder view, with the fill instructi
   assert.match(out, /\nTHE FIRM'S DRAFTING DECISIONS for this document/);
   assert.match(out, /call get_clause_examples with this documentTypeId/);
   assert.match(CONNECTOR_FILL_NOTE, /ask the lawyer each decision in prose, one at a time/);
-  assert.match(CONNECTOR_FILL_NOTE, /paragraphs set to a range such as "100-140"/);
-  assert.match(CONNECTOR_FILL_NOTE, /from pages this listing only and never reaches a hidden paragraph/);
+  assert.match(CONNECTOR_FILL_NOTE, /calling open_standard_for_filling again with paragraphs: "from-to"/);
   assert.ok(!/from set to the offset/.test(CONNECTOR_FILL_NOTE), 'the false claim is gone');
   // The listing is the Hub's own placeholder view where that view fits whole: ¶ numbers, the heading, the cell, the header part.
   const view = inspectDocx(SMALL, { placeholders: true });
@@ -274,7 +275,7 @@ test('a type without a Word standard, a wrong id, a broken file and a missing fi
   await assert.rejects(run('open_standard_for_filling', { documentTypeId: T_MISSING }), /Could not open the standard's file: Object not found\./);
 });
 
-test('createStandardLoader returns the bytes, their hash, the full view and the composed listing consistently; standardRows is the row lookup the fill tool shares', async () => {
+test('createStandardLoader returns the bytes, their hash, the full view and the composed listing consistently; standardRows is the row lookup on its own', async () => {
   clearStandardCache();
   const f = fixtures();
   const supabase = fakeSupabase(f.tables, f.files);
@@ -297,7 +298,7 @@ test('createStandardLoader returns the bytes, their hash, the full view and the 
   assert.equal(text.template.storage_path, null);
   assert.equal(text.bytes, null);
   assert.equal(supabase.downloads.length, 1);
-  // The rows alone, as fillStandardWrite.js reads them before its own download.
+  // The rows alone, without the download.
   const rows = await standardRows(supabase, T_CA);
   assert.deepEqual(Object.keys(rows), ['type', 'template', 'snapshot']);
   assert.equal(rows.snapshot.id, SNAP);

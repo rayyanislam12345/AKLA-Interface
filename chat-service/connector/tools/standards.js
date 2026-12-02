@@ -20,7 +20,6 @@ import { withDraftingColumns, DRAFTING_COLUMNS } from "../../draftChecks.js";
 import { skeletonFor, itemsOf } from "../../skeletonCheck.js";
 import { styleSheetKeyFor } from "../../styleSheets/index.js";
 import { MAX_READ_CHARS, DEFAULT_READ_CHARS, str, uuid, when } from "../tools.js";
-import { hubBase } from "../hubLinks.js";
 import { withPackColumns } from "../../draftingPacks.js";
 
 export const MAX_TYPES = 300;
@@ -29,14 +28,6 @@ export const TYPES_PER_PAGE = 100;
 const MAX_RULES_CHARS = 4_000;
 // A page of decisions, under the result cap with room for the head and tail.
 export const DECISIONS_PAGE_CHARS = 24_000;
-
-/** The Hub page of a type's standard (src/App.tsx, /precedent-library/standardize/:documentTypeId). */
-export function standardLink(documentTypeId, hubUrl) {
-  if (!documentTypeId) throw new Error("A standard link needs a document type id.");
-  return `${hubBase(hubUrl)}/precedent-library/standardize/${documentTypeId}`;
-}
-
-export const openStandard = (documentTypeId, hubUrl) => `Open in Hub: ${standardLink(documentTypeId, hubUrl)}`;
 
 /**
  * The line a list or a read gives a type's style sheet and clause list
@@ -85,13 +76,13 @@ const oneOf = (v) => (Array.isArray(v) ? v[0] ?? null : v ?? null);
 const labelsOf = (opts) => opts.map((o) => o.label);
 const orList = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
 // A firm pack (draftingPacks.js) is a Word standard with a pack mode: its
-// drafts go through open_standard_for_filling and fill_standard_to_project.
+// drafts start from open_standard_for_filling and are written in the chat.
 const isPack = (row) => isWordFile(row) && (row?.pack_mode === "form" || row?.pack_mode === "shell");
 /** The line a list or a read gives a pack: what it is and which tools draft from it. */
 export function packLine(mode) {
   return mode === "shell"
-    ? "a firm pack (shell: the firm's fixed parts and paragraph kinds; the body is written into it): draft with open_standard_for_filling, then fill_standard_to_project, never save_draft_to_project"
-    : "a firm pack (form: the firm's settled text with blanks, and its clause kinds for a new clause): draft with open_standard_for_filling, then fill_standard_to_project, never save_draft_to_project";
+    ? "a firm pack (shell: the firm's fixed parts and paragraph kinds; the body is written into it): draft from open_standard_for_filling"
+    : "a firm pack (form: the firm's settled text with blanks, and its clause kinds for a new clause): draft from open_standard_for_filling";
 }
 
 /**
@@ -147,9 +138,9 @@ export function decisionText(questionnaire, q, n) {
 /**
  * The questionnaire as text, from decision `from` (1-based), as many as fit
  * a page; the reply says where to continue. `type` is the document_types
- * row ({ name }), `standard` its template row or null, `hubUrl` the site.
+ * row ({ name }), `standard` its template row or null .
  */
-export function decisionsText(questionnaire, { type, standard, hubUrl, from = 1 }) {
+export function decisionsText(questionnaire, { type, standard, from = 1 }) {
   const qs = questionnaire.questions;
   const total = qs.length;
   const start = Math.min(Math.max(1, from), total);
@@ -159,7 +150,6 @@ export function decisionsText(questionnaire, { type, standard, hubUrl, from = 1 
     standard && isWordFile(standard)
       ? `The firm's Word standard for this type is ${standard.filename ?? standard.storage_path}; in the Hub each answer is applied to it as tracked changes. read_standard reads its text.`
       : `This type has no Word standard yet, so the Hub drafts it the ordinary way; the decisions still apply.`,
-    openStandard(type.id, hubUrl),
   ];
   const parts = [head.join("\n")];
   let used = parts[0].length;
@@ -181,7 +171,7 @@ export function decisionsText(questionnaire, { type, standard, hubUrl, from = 1 
   return parts.join("\n");
 }
 
-export default ({ supabase, hubUrl }) => {
+export default ({ supabase }) => {
   const needTypeId = (input) => {
     const id = uuid(input.documentTypeId);
     if (!id) throw new Error("documentTypeId must be a document type id (a UUID). list_document_types gives them.");
@@ -198,7 +188,7 @@ export default ({ supabase, hubUrl }) => {
     {
       name: "list_document_types",
       title: "List the firm's document types",
-      description: `The document types the Hub knows (Concession Agreement, Share Purchase Agreement, RFP Volume I, …) by category, with their ids, and for each whether the firm holds a Word standard for it (the file, when it was last replaced), whether it has a drafting questionnaire, and whether it has its own style sheet and clause list (the parts the firm always has, in order). Call it before read_standard or get_drafting_decisions, and before drafting a document of a type the firm may have a standard for: the standard, not general knowledge, is what a draft starts from, and it decides how the draft is filed in the Hub: fill_standard_to_project for a type with a standard or pack, save_draft_to_project otherwise. ${TYPES_PER_PAGE} types a page; the reply says when there is a next page.`,
+      description: `The document types the Hub knows (Concession Agreement, Share Purchase Agreement, RFP Volume I, …) by category, with their ids, and for each whether the firm holds a Word standard for it (the file, when it was last replaced), whether it has a drafting questionnaire, and whether it has its own style sheet and clause list (the parts the firm always has, in order). Call it before read_standard or get_drafting_decisions, and before drafting a document of a type the firm may have a standard for: the standard, not general knowledge, is what a draft starts from. ${TYPES_PER_PAGE} types a page; the reply says when there is a next page.`,
       inputSchema: {
         page: z.number().int().min(1).optional().describe("Which page of the list, from 1. Default 1."),
       },
@@ -235,7 +225,6 @@ export default ({ supabase, hubUrl }) => {
           else {
             out.push(`  ${isWordFile(s) ? "Word standard" : "standard text (no Word file)"}${s.filename ? `: ${s.filename}` : ""}, updated ${when(s.updated_at)}`);
             if (isPack(s)) out.push(`  ${packLine(s.pack_mode)}`);
-            out.push(`  ${openStandard(t.id, hubUrl)}`);
           }
           const qn = questionnaireFor(t);
           if (qn) out.push(`  drafting questionnaire: ${qn.questions.length} decisions (get_drafting_decisions)`);
@@ -246,7 +235,7 @@ export default ({ supabase, hubUrl }) => {
         const withStandard = types.filter((t) => t.standard).length;
         const withQuestions = types.filter((t) => questionnaireFor(t)).length;
         const withPack = types.filter((t) => isPack(t.standard)).length;
-        const head = `${types.length} document type${types.length === 1 ? "" : "s"} on the Hub: ${withStandard} with a standard${withPack ? ` (${withPack} of them a firm pack: a draft of that type is written into the firm's own Word file with open_standard_for_filling and fill_standard_to_project)` : ""}, ${withQuestions} with a drafting questionnaire${pages > 1 ? ` (page ${page} of ${pages})` : ""}. read_standard reads a standard's text; get_drafting_decisions lists a type's drafting decisions.`;
+        const head = `${types.length} document type${types.length === 1 ? "" : "s"} on the Hub: ${withStandard} with a standard${withPack ? ` (${withPack} of them a firm pack: a draft of that type is written from the firm's own Word file, opened with open_standard_for_filling)` : ""}, ${withQuestions} with a drafting questionnaire${pages > 1 ? ` (page ${page} of ${pages})` : ""}. read_standard reads a standard's text; get_drafting_decisions lists a type's drafting decisions.`;
         const tail = page < pages ? `[The list continues: call list_document_types again with page: ${page + 1}.]` : "[End of the list.]";
         return `${head}\n\n${blocks.join("\n")}\n\n${tail}`;
       },
@@ -276,7 +265,7 @@ export default ({ supabase, hubUrl }) => {
         const type = oneOf(row.document_type) ?? { id, name: "This document type" };
         const text = plainTextOf(row.content_html);
         const label = `the firm's standard for ${type.name}${row.filename ? ` (${row.filename}${isWordFile(row) ? ", a Word file" : ""})` : ""}`;
-        if (!text) return `${label} holds no text the Hub could read.\n${openStandard(type.id, hubUrl)}`;
+        if (!text) return `${label} holds no text the Hub could read.`;
         const from = Number.isInteger(input.from) && input.from > 0 ? input.from : 0;
         const chars = Math.min(MAX_READ_CHARS, Number.isInteger(input.chars) && input.chars > 0 ? input.chars : DEFAULT_READ_CHARS);
         if (from >= text.length) return `${label} is ${text.length.toLocaleString("en")} characters long; there is nothing at ${from.toLocaleString("en")}.`;
@@ -286,7 +275,6 @@ export default ({ supabase, hubUrl }) => {
         if (isPack(row)) head.push(`This standard is ${packLine(row.pack_mode)}.`);
         const firm = firmRulesLine(type);
         if (firm) head.push(`${firm[0].toUpperCase()}${firm.slice(1)}.`);
-        head.push(openStandard(type.id, hubUrl));
         const rules = str(row.format_rules, MAX_RULES_CHARS);
         if (rules) head.push("", `FORMAT RULES (how the Word file is laid out; a draft of this type follows them):\n${rules}`);
         const tail = end < text.length ? `[The standard continues: call read_standard again with from: ${end}.]` : "[End of the standard.]";
@@ -317,7 +305,7 @@ export default ({ supabase, hubUrl }) => {
         const questionnaire = questionnaireFor(type);
         if (!questionnaire) return `${type.name} has no drafting questionnaire. list_document_types shows which types have one; a draft of this type starts from read_standard and the facts the lawyer gives.`;
         const from = Number.isInteger(input.from) && input.from > 0 ? input.from : 1;
-        return decisionsText(questionnaire, { type, standard: oneOf(type.standard), hubUrl, from });
+        return decisionsText(questionnaire, { type, standard: oneOf(type.standard), from });
       },
     },
   ];

@@ -1,11 +1,18 @@
 # The claude.ai connector ("AKLA Hub")
 
-A lawyer can use the firm's documents inside their own claude.ai. The Hub
+A lawyer can use the firm's material inside their own claude.ai. The Hub
 runs a small MCP server with its own sign-in; claude.ai talks to it as a
-custom connector. It reads the Hub, and (since slice 2 of the connector
-plan) can save new versions into projects: claude.ai asks before every
-save, every save is recorded, nothing is ever deleted. Code:
-`chat-service/connector/`. Built 19 Oct 2026; saving added 20 Oct.
+custom connector. **It is read-only** (since 2 Dec 2026): it gives Claude
+the firm's rules and style sheet, its drafting standards and packs, the
+precedent library, the law library (Pakistani statutes) and each project's
+documents, so that what Claude drafts or advises in the chat rests on how
+the firm actually does it. Nothing in it saves, files, reviews or changes
+anything in the Hub; Claude writes in the chat and the lawyer puts the result
+where it belongs. Code: `chat-service/connector/`. Built 19 Oct 2026; the
+saving, review, markup, upload and panel tools of 20 Oct – 1 Dec 2026 were
+removed on 2 Dec 2026 (the owner's decision: the connector should feed
+Claude, not link documents back to the Hub); their code is in git history
+before that date and their documentation is kept under "History" below.
 
 ## For a lawyer: adding it
 
@@ -22,11 +29,271 @@ save, every save is recorded, nothing is ever deleted. Code:
    concession agreement".
 
 Only approved firm members can connect; an account awaiting approval is
-refused at the sign-in page. Your password stays on the Hub's server. The
+refused at the sign-in page. The sign-in page says what the connector may
+do: read. claude.ai runs read-only tools without asking. Your password stays on the Hub's server. The
 connector stays connected for thirty days of use at a time; after that, or
 after an administrator withdraws it, claude.ai asks you to sign in again.
 
-## Saving from claude.ai
+## What it can do
+
+Every answer carries the same `[Source n]` labels the Hub's assistant uses,
+so Claude can cite what it relied on.
+
+| Tool | What it does |
+|---|---|
+| `search_law_library` (query, act?) | Passages from the firm's law library: words and meaning, optionally within one Act; a query naming a section gets that section whole, first |
+| `read_act_section` (act, section) | One section of an Act in full |
+| `search_precedents` (query, document_type?) | Clause-level passages from the precedent library, at most three from one document |
+| `list_projects` (includeClosed?) | The firm's projects with their ids, your starred projects first; open ones unless asked |
+| `list_project_documents` (projectId) | A project's documents, every version with its id, the current one marked |
+| `search_project_documents` (projectId, query) | Passages from a project's current documents |
+| `read_document` (versionId, from?, chars?) | The plain text of one version, up to 20,000 characters a call, in slices; from the Hub's stored passages, or read from the file when it has none |
+| `get_document_summary` (versionId) | The index card (what it is, parties, key dates, defined terms, outline, statutes mentioned), the proof check's counts and first findings, and what changed from the version before |
+| `list_acts` () | Every law the firm's law library holds, by name, so the other law tools can be given the exact name |
+| `get_act_outline` (act, from?) | The section numbers and headings of one Act in order, with its official link; in pages |
+| `get_firm_rules` (task?, documentTypeId?) | The Hub's own rules for a draft, an answer or a review: search the precedents and the law library first, cite [Source n], quote a statute only from a passage in front of you, the house Markdown shape, a draft written in full; a draft also gets the firm's style sheet (the firm-wide one, or a kind of document's own with its documentTypeId) |
+| `list_precedents` (documentType?, page?) | The precedent library by document type, each precedent with the path to give `read_precedent` |
+| `find_precedent_clauses` (query, documentType?) | The Precedent tab's clause search: up to three excerpts from each precedent that matches; slower (up to about 12 seconds) and one search at a time |
+| `read_precedent` (storagePath, from?, chars?) | A precedent's whole text, up to 20,000 characters a call, in slices |
+| `get_project_overview` (projectId, from?) | A project on one page: client, sector, standing instructions, relevant laws, and each document's latest version with its index card and whether the Hub has read it |
+| `list_document_types` (page?) | The firm's document types by category, 100 a page: which have a Word standard, which a drafting questionnaire (the type's own decisions, or the data file of its name), and which a style sheet and clause list of their own |
+| `read_standard` (documentTypeId, from?, chars?) | A standard's text in slices, with the format rules the Hub drafts under |
+| `get_clause_examples` (documentTypeId, heading, k?) | The firm's own versions of one clause from its precedents of a type, found by the clause's heading (then the headings the firm uses for the same clause, then a longer heading with the same words), up to five, each with its file and clause number and cut at 2,000 characters; no Voyage call. Needs migration 20261021090000_clause_bank.sql |
+| `get_drafting_decisions` (documentTypeId, from?) | A type's drafting questionnaire as numbered decisions, with the options, the legal basis and when each is asked |
+| `open_standard_for_filling` (documentTypeId, from?, paragraphs?) | The firm's Word standard opened for a fill: every paragraph with a blank numbered ¶n with its exact text, every heading and the paragraphs around each blank, the rest as gaps naming the ¶ numbers they hide (`paragraphs: "100-140"` reads any range, 200 at a time), the Hub's own fill instructions and operations protocol, and a templateHash the fill must echo; paged, the first page carrying the instructions; bracketed footnotes are said to be the firm's drafting notes, not slots; the standard is never changed |
+| `list_skills` (from?) | The firm's own skills by name: what each is for, written in the Hub or uploaded as a Claude skill, whether it produces a document, who added it and when; in pages |
+| `read_skill` (skillId, from?, chars?) | A skill's instructions (the SKILL.md body of an uploaded skill) in slices of up to 20,000 characters, with the files the skill carries named; its scripts and templates run only in the Hub |
+| `check_text` (text, from?, documentTypeId?, styleSheet?) | The Hub's proof check on text Claude has written, before it is handed over: blanks, undefined and unused terms, broken cross-references, number/word mismatches, numbering gaps, by clause; with a documentTypeId (or a style sheet by name) also the wording check against the firm's style sheet, its findings after the proof check's; no model, nothing saved; up to 300,000 characters, in pages (the text is sent again with each page) |
+
+Answers carry ids (projectId, versionId) for the next call and no
+addresses back to the Hub: the lawyer works in the chat. The first eight tools live in
+`chat-service/connector/tools.js`; the rest are modules under
+`chat-service/connector/tools/` (its README gives the shape), loaded when
+the connector starts, and `MODULE_TOOL_NAMES` in tools.js lists them for
+the tests.
+
+`find_precedent_clauses` runs the Precedent tab's search, which embeds the
+question and the candidate paragraphs with Voyage (the firm's account is on
+the free tier, three calls a minute). Voyage takes 64 paragraphs a request,
+so the connector caps the pool at 64 (the Hub's own tab embeds up to 320,
+six requests): a connector search is two Voyage calls, the question and
+the pool. It also runs one at a time and tells a second caller to try again
+in a moment; it rewrites the question with synonyms only when
+`ANTHROPIC_API_KEY` is in the connector's environment.
+
+It uses the assistant's own search (`chat-service/libraryTools.js`,
+`retrieve.js`), so what it finds is what the Hub's chat would find.
+
+## What it cannot do
+
+It does not save, file, upload, review, mark up or change anything in the
+Hub, and it does not open anything beside the chat: Claude writes in the
+chat, as a Word file when the lawyer wants one, and the lawyer puts it where
+it belongs. It does not see the Hub's chats or chat files. Also:
+
+- It never changes anything: there is no saving, deleting or replacing
+  tool at all.
+- It does not see the Hub's **chats or chat files** (`ai-chat-files`),
+  timesheets, clients' contact details or anything outside projects,
+  documents, precedents, the firm's skills and the law library. A skill's
+  scripts and templates run only in the Hub: `read_skill` gives the
+  instructions, not a way to run them.
+- Each tool call is on its own: source numbers start at 1 in every result
+  (the Hub's chat keeps one numbering for a whole conversation).
+- Case law is not included (the Hub's rule).
+- Nothing is logged in the Hub about what a lawyer asked in claude.ai; the
+  connector's journal records which tool was called by whom and how long it
+  took, not the question.
+
+## How it works
+
+```
+claude.ai ──https──> Caddy (aklachat.duckdns.org)
+                        ├─ /mcp, /oauth/*, /.well-known/oauth-* ──> hub-connector  127.0.0.1:8095
+                        └─ everything else                       ──> chat-service   127.0.0.1:8092
+```
+
+**Transport.** MCP over Streamable HTTP at `POST /mcp`, stateless: every
+request gets its own MCP server, so a restart loses nothing and no session
+table is needed. `GET /mcp` answers 405.
+
+**Sign-in and tokens (OAuth 2.1).** The connector is its own authorization
+server. claude.ai reads `/.well-known/oauth-authorization-server` and
+`/.well-known/oauth-protected-resource`, registers itself at
+`POST /oauth/register` (dynamic client registration; public client, PKCE
+S256 required), sends the lawyer to `GET /oauth/authorize`, and exchanges
+the code at `POST /oauth/token`. The authorize page is a server-rendered
+form (`connector/pages.js`): email, password, authenticator code, and a line
+naming the address the lawyer will be sent back to. The server signs the
+lawyer in against Supabase Auth with the publishable key exactly as the site
+does (`signInWithPassword`, then the TOTP challenge when the account's next
+assurance level is aal2), checks `is_firm_member` (profiles with
+`status = 'approved'`), drops that throwaway Supabase session with a *local*
+sign-out (the lawyer's own Hub sessions on their laptop and phone are never
+touched), and issues its own tokens:
+
+- access token `akh_t_…`, one hour; refresh token `akh_r_…`, thirty days,
+  rotated on every use in one conditional update. A rotated refresh token
+  presented again within 60 seconds (a lost response, two conversations
+  refreshing together) gets a fresh pair in the same sign-in; presented
+  later, it counts as leaked and the whole sign-in is revoked at once.
+  Authorization code `akh_a_…`, five minutes, single use.
+- A client may only register redirect addresses on `claude.ai` or
+  `claude.com` (and their subdomains; `CONNECTOR_REDIRECT_HOSTS` to change),
+  so the firm's sign-in page cannot be pointed at an outsider's address.
+  `http://localhost` is accepted only with `CONNECTOR_ALLOW_LOOPBACK=1` on a
+  dev box. One scope is granted, `hub:read` (search and read); the 401
+  challenge and the discovery documents name it alone. `hub:write`, which
+  used to let a tool save into projects, is still recognised so a token or
+  client registered with it keeps working, but it grants nothing now.
+- Only SHA-256 hashes are stored, in `connector_clients`,
+  `connector_auth_codes` and `connector_tokens`
+  (`supabase/migrations/20261019150000_connector_tokens.sql`, service role
+  only). No Supabase JWT is ever sent to claude.ai.
+- The sign-in form is rate-limited: five failures per email *and address*,
+  twenty per address, in fifteen minutes (an outsider posting wrong
+  passwords for a partner's email locks out only their own address);
+  registrations thirty an hour per address. Every refusal is logged with
+  the email and address.
+- On every `/mcp` call the bearer token is checked (cached a minute) and
+  the firm membership asked afresh (one `is_firm_member` call, as the site
+  pays on every query); every refresh asks too and ends the sign-in when the
+  answer is no. An approval withdrawn on the Team page cuts the connector
+  off on the next request.
+
+**Data scoping.** Tools run with the service role and apply the Hub's rule
+for a firm member: every approved member sees every project, document,
+precedent and Act, as the site does. `list_projects` hides closed projects
+unless `includeClosed` is true. Results are text, at most 30,000 characters.
+
+## Administrators
+
+Withdraw one person's access (they will be asked to sign in again; an
+access token already in the minute's cache keeps working for up to a
+minute, every refresh is refused at once):
+
+```sql
+update public.connector_tokens set revoked_at = now()
+ where revoked_at is null
+   and user_id = (select id from auth.users where email = 'name@akla.com.pk');
+```
+
+Withdraw everyone (after a suspected leak, or to force a fresh sign-in):
+
+```sql
+update public.connector_tokens set revoked_at = now() where revoked_at is null;
+```
+
+Removing a person's approval on the Team page (profiles.status) also stops
+the connector on their next request, with no SQL.
+
+See who is connected (`rotated_at` marks a refresh token already replaced
+by its successor):
+
+```sql
+select u.email, t.kind, t.created_at, t.last_used_at, t.expires_at
+  from public.connector_tokens t join auth.users u on u.id = t.user_id
+ where t.revoked_at is null and t.rotated_at is null and t.expires_at > now()
+ order by t.created_at desc;
+```
+
+Prune old rows (codes a day past expiry, tokens a week past): `select public.connector_prune();`
+
+What the connector saved while it could (until 1 Dec 2026) is in
+`public.connector_actions`; nothing writes to it now.
+
+**Rotating.** The connector has no signing key to rotate: tokens are random
+and stored hashed. To rotate the Supabase keys, change them in
+`/opt/chat-service/.env` and `sudo systemctl restart hub-connector` (and
+chat-service, index-worker). To make every lawyer sign in afresh, run the
+"withdraw everyone" line. To start again completely (new client ids too):
+`delete from public.connector_clients;` (cascades to codes and tokens);
+each lawyer then removes and re-adds the connector in claude.ai.
+
+**Settings** (`hub-connector.service`): `CONNECTOR_PORT` (8095),
+`CONNECTOR_ISSUER` (`https://aklachat.duckdns.org`; the issuer in the
+discovery documents and the resource claude.ai asks for),
+`CONNECTOR_REDIRECT_HOSTS` (comma-separated; default `claude.ai,claude.com`),
+and `CONNECTOR_ALLOW_LOOPBACK` (never on the VM). The rest comes from
+`/opt/chat-service/.env`. (`CONNECTOR_HUB_URL` and `CONNECTOR_APPS` belonged
+to the removed tools and are ignored now.)
+
+**Logs:** `sudo journalctl -u hub-connector -f`. One line per sign-in,
+registration and tool call (tool, user id, length, milliseconds), and a
+line for every refusal with its reason.
+
+## Deploying (manual, in this order)
+
+1. **Migrations.** Apply `supabase/migrations/20261019150000_connector_tokens.sql`
+   to the project (SQL editor or the management API). Safe to run twice.
+   Until it is applied, the connector starts but every registration and
+   sign-in fails with "Could not save…" in its journal. Then
+   `supabase/migrations/20261020100000_search_project_content_as.sql`,
+   which gives `search_everything` its search as the signed-in lawyer (the
+   site's own `search_project_content` becomes a wrapper around it; also
+   safe to run twice). Until it is applied `search_everything` answers with
+   a sentence naming the migration and every other tool works. Confirm with
+   `select has_function_privilege('service_role', 'public.search_project_content_as(uuid,text,uuid,text,boolean,integer,integer)', 'execute');`
+   The later connector migrations (connector_writes, connector_change_rows)
+   served the removed tools; they are harmless where applied and not needed.
+
+2. **Code.** From the repo, `chat-service/deploy.sh`. It copies
+   `connector/*.js` and `connector/tools/*.js` to
+   `/opt/chat-service/connector/` (with `firmRules.js`,
+   `documentInsight.js` and `versionChanges.js` at the service root), installs
+   `hub-connector.service` (install + restorecon, as for the index worker),
+   runs `npm install` (which adds `@modelcontextprotocol/sdk` and `zod`), and
+   restarts chat-service, index-worker and hub-connector. The last lines
+   print both health checks and a NOTE if Caddy is not routing yet.
+3. **Caddy.** Replace the `aklachat.duckdns.org` block in
+   `/etc/caddy/Caddyfile` on the VM with the one in `chat-service/Caddyfile`
+   (the `@connector` matcher sends `/mcp`, `/oauth/*` and the two
+   `.well-known` paths to 8095; everything else stays on 8092). Then:
+   One command does this, with a backup and a validate: `bash chat-service/caddy-connector.sh`.
+   Otherwise, by hand:
+   `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`.
+4. **Check.** `curl -s https://aklachat.duckdns.org/.well-known/oauth-authorization-server`
+   should return the JSON with `"issuer":"https://aklachat.duckdns.org"`;
+   `curl -s -X POST https://aklachat.duckdns.org/mcp` should return 401 with a
+   `WWW-Authenticate` header. Then add the connector in claude.ai (steps
+   above) with your own account and run one search.
+
+Rolling back: `sudo systemctl disable --now hub-connector`, restore the
+Caddy block, reload Caddy. The tables can stay.
+
+## What cannot be known until it runs on the VM
+
+- Which exact OAuth steps claude.ai's connector client takes in October
+  2026 (whether it registers once per user or once per workspace, whether
+  it sends `resource`, which redirect URI it registers). The server follows
+  the published specification (RFC 8414, 9728, 7591, PKCE S256, refresh
+  rotation) and accepts both public and confidential clients, so it should
+  not matter; the journal shows what arrived if it does. One thing to watch:
+  the redirect URI claude.ai registers must be on `claude.ai` or
+  `claude.com`. If the journal shows a registration refused with
+  `invalid_redirect_uri` naming another host, add that host to
+  `CONNECTOR_REDIRECT_HOSTS` in `hub-connector.service` and restart.
+- The 401 challenge names `/.well-known/oauth-protected-resource/mcp`
+  (the RFC 9728 path-inserted form for a resource at `/mcp`); the root
+  document is served too for a client that looks there first.
+- Whether claude.ai's edge reaches the VM quickly enough for a search: the
+  Hub's search returns within 12 seconds (its deadline); a document read
+  from the file can take longer for a scanned PDF. If claude.ai times out,
+  lower the chunk asked for or wait for the index worker to read the file.
+- The SDK (`@modelcontextprotocol/sdk` 1.32.1, `engines >= 18`) was run
+  here on Node 26; the VM has Node 20.20. The grep for Node 22-only
+  builtins is clean in our code; the SDK's own `dist` was checked for the
+  same names and uses none. The first start on the box is the proof.
+## History: the writing tools (20 Oct – 1 Dec 2026)
+
+Everything below describes tools and pages that were **removed on 2 Dec
+2026** and no longer exist on the connector: saving and uploading into
+projects, filling the Word standard on the server, tracked-change markup,
+the server-side review, housekeeping, the side pane and the "Open in Hub"
+addresses, and the MCP Apps changes panel. It is kept because the code is in
+git history and the design decisions are recorded here.
+
+### Saving from claude.ai
 
 The sign-in page says what the connector may do: read, and save into
 projects. The tools marked "saves" in the table below are the ones that
@@ -69,7 +336,7 @@ a re-read of a version). What to expect:
   that make documents (legal-summary, akla-dd-format, akla-findings-pack,
   akla-presentation) say the same in their "Filing" section.
 
-## Files from the chat into a project
+### Files from the chat into a project
 
 Attach a Word draft (or a PDF, a spreadsheet, a deck, an image, a text
 file) to a claude.ai chat and ask Claude to file it, mark it up or review
@@ -96,7 +363,7 @@ and "Open in Hub" address so it can go straight on.
   save. A connector restart (every deploy) voids an address not yet used;
   a file that already arrived is still found by `get_upload`.
 
-## Drafting from the firm's standard
+### Drafting from the firm's standard
 
 Where the firm has a Word standard for a document type (a concession
 agreement, say), ask for the document from the facts you have: "Draft a
@@ -129,7 +396,7 @@ the firm's standard (<file name>)." to the reply. A fill that differs is
 not saved, is recorded as refused, and the reply lists what differs; ask
 again without the change that caused it (a typed "1.1" is the usual one).
 
-### The firm's packs (letters, memos, opinions and other wave-1 kinds)
+#### The firm's packs (letters, memos, opinions and other wave-1 kinds)
 
 Twelve kinds of document now have a firm pack as their Word standard
 (`scripts/drafting-packs/README.md`): letter / notice, research memo,
@@ -156,7 +423,7 @@ sentence pointing to `open_standard_for_filling` and
 `fill_standard_to_project`, and saves nothing. Notes and other kinds save
 as before.
 
-### How the firm writes, and the parts it always has
+#### How the firm writes, and the parts it always has
 
 Every kind of document with a pack (and the Concession Agreement and the
 RFP) has a style sheet, a clause list and drafting decisions
@@ -185,7 +452,7 @@ Claude sends the same changes again with `confirmedOmissions` (the ids the
 refusal named) on `fill_standard_to_project` or `apply_tracked_changes`.
 Wording points and new clauses never stop a filing.
 
-## Marking up a document
+### Marking up a document
 
 Open the client's draft in the Hub drawer beside the chat and highlight
 the clause: the drawer puts the words and the version's id ("versionId:
@@ -214,80 +481,7 @@ people's tracked changes and the margin comments left for you. It is
 refused while a change is still waiting, unless you say to accept them all
 as they stand.
 
-## What it can do
-
-Every answer carries the same `[Source n]` labels the Hub's assistant uses,
-so Claude can cite what it relied on.
-
-| Tool | What it does |
-|---|---|
-| `search_law_library` (query, act?) | Passages from the firm's law library: words and meaning, optionally within one Act; a query naming a section gets that section whole, first |
-| `read_act_section` (act, section) | One section of an Act in full |
-| `search_precedents` (query, document_type?) | Clause-level passages from the precedent library, at most three from one document |
-| `list_projects` (includeClosed?) | The firm's projects with their ids, your starred projects first; open ones unless asked |
-| `list_project_documents` (projectId) | A project's documents, every version with its id, the current one marked |
-| `search_project_documents` (projectId, query) | Passages from a project's current documents |
-| `read_document` (versionId, from?, chars?) | The plain text of one version, up to 20,000 characters a call, in slices; from the Hub's stored passages, or read from the file when it has none |
-| `get_document_summary` (versionId) | The index card (what it is, parties, key dates, defined terms, outline, statutes mentioned), the proof check's counts and first findings, and what changed from the version before |
-| `list_acts` () | Every law the firm's law library holds, by name, so the other law tools can be given the exact name |
-| `get_act_outline` (act, from?) | The section numbers and headings of one Act in order, with its official link; in pages |
-| `get_document_checks` (versionId, from?, recheck?) | Every finding of the proof check on one version (blanks, undefined and unused terms, broken cross-references, number/word mismatches, numbering gaps); worked out on the spot when the Hub has not stored it (one such read at a time, kept for the next page), and a stored "could not check" is reported unless recheck is asked |
-| `compare_document_versions` (fromVersionId, toVersionId, from?, includeFormatting?, recheck?) | What changed, clause by clause, between any two versions of one document; formatting-only changes left out unless asked |
-| `get_firm_rules` (task?, documentTypeId?) | The Hub's own rules for a draft, an answer or a review: search the precedents and the law library first, cite [Source n], quote a statute only from a passage in front of you, the house Markdown shape, a draft written in full; a draft also gets the firm's style sheet (the firm-wide one, or a kind of document's own with its documentTypeId) |
-| `list_precedents` (documentType?, page?) | The precedent library by document type, each precedent with the path to give `read_precedent` |
-| `find_precedent_clauses` (query, documentType?) | The Precedent tab's clause search: up to three excerpts from each precedent that matches; slower (up to about 12 seconds) and one search at a time |
-| `read_precedent` (storagePath, from?, chars?) | A precedent's whole text, up to 20,000 characters a call, in slices |
-| `get_project_overview` (projectId, from?) | A project on one page: client, sector, standing instructions, relevant laws, and each document's latest version with its index card and whether the Hub has read it |
-| `find_document_by_title` (query, projectId?) | Documents (and projects) whose title contains the words, with their ids and latest version |
-| `search_everything` (query, projectId?, kind?, allVersions?, page?) | Words, or an exact phrase in quotes, across every project's document titles, indexed text, notes and tasks; 25 results a page |
-| `list_document_types` (page?) | The firm's document types by category, 100 a page: which have a Word standard, which a drafting questionnaire (the type's own decisions, or the data file of its name), and which a style sheet and clause list of their own |
-| `read_standard` (documentTypeId, from?, chars?) | A standard's text in slices, with the format rules the Hub drafts under |
-| `get_clause_examples` (documentTypeId, heading, k?) | The firm's own versions of one clause from its precedents of a type, found by the clause's heading (then the headings the firm uses for the same clause, then a longer heading with the same words), up to five, each with its file and clause number and cut at 2,000 characters; no Voyage call. Needs migration 20261021090000_clause_bank.sql |
-| `get_drafting_decisions` (documentTypeId, from?) | A type's drafting questionnaire as numbered decisions, with the options, the legal basis and when each is asked |
-| `open_standard_for_filling` (documentTypeId, from?, paragraphs?) | The firm's Word standard opened for a fill: every paragraph with a blank numbered ¶n with its exact text, every heading and the paragraphs around each blank, the rest as gaps naming the ¶ numbers they hide (`paragraphs: "100-140"` reads any range, 200 at a time), the Hub's own fill instructions and operations protocol, and a templateHash the fill must echo; paged, the first page carrying the instructions; bracketed footnotes are said to be the firm's drafting notes, not slots; the standard is never changed |
-| `list_skills` (from?) | The firm's own skills by name: what each is for, written in the Hub or uploaded as a Claude skill, whether it produces a document, who added it and when; in pages |
-| `read_skill` (skillId, from?, chars?) | A skill's instructions (the SKILL.md body of an uploaded skill) in slices of up to 20,000 characters, with the files the skill carries named; its scripts and templates run only in the Hub |
-| `check_text` (text, from?, documentTypeId?, styleSheet?) | The Hub's proof check on text Claude has written, before it is filed: blanks, undefined and unused terms, broken cross-references, number/word mismatches, numbering gaps, by clause; with a documentTypeId (or a style sheet by name) also the wording check against the firm's style sheet, its findings after the proof check's; no model, nothing saved; up to 300,000 characters, in pages (the text is sent again with each page) |
-| `compare_text_with_version` (versionId, text, from?, includeFormatting?) | What Claude's redraft changes against one stored version, clause by clause, before it is filed; the version's file is read on the spot when it is not already in memory (one such read at a time, kept for the next page); no model, nothing saved |
-| `save_note_to_project` (projectId, text, title?, matterDocumentId?, expectedVersionId?, label?) — saves | Text written in the chat (a note, memo, summary) filed on a project as a Markdown version, as a new document or the next version of one; always a new version number, a stale `expectedVersionId` refused with "A newer version exists"; up to 600,000 characters; the Hub reads it within a minute |
-| `save_draft_to_project` (projectId, markdown, title?, documentTypeId?, matterDocumentId?, expectedVersionId?, label?) — saves | The same, rendered first to a Word file in the house format (A4, Arial 11, navy banner, numbered outline, AKLA comments in the margin; up to a minute) with the format check's notes in the reply; if the renderer fails nothing is saved and the reply offers `save_note_to_project`; a document of a type with a firm pack is not saved: the reply is one sentence pointing to `open_standard_for_filling` and `fill_standard_to_project` |
-| `upload_file_to_project` (projectId, fileName, title?, documentId?, label?, contentBase64?) — saves | A whole file from the chat (an attachment, or one Claude built in its sandbox with a skill) filed as a new document or the next version of `documentId`: with `contentBase64` (up to 1 MB) at once; otherwise a one-time upload address for 30 minutes, bound to the lawyer, project, document and file name, with the `curl` line for Claude's sandbox and a drop page for the lawyer; Word, PDF, Excel, PowerPoint, images and text up to 50 MB; the lawyer's own version, labelled "Uploaded from claude.ai — <date>" |
-| `get_upload` (uploadId) | Whether the file for an upload address has arrived: waiting (until when), arriving, expired, or filed with its documentId, versionId and Open in Hub address; only the lawyer who asked can see it |
-| `fill_standard_to_project` (documentTypeId, projectId, title, ops, templateHash, matterDocumentId?, label?, confirmedOmissions?) — saves | Fills the firm's real Word standard for a type with the facts gathered (changes against the ¶n numbers from `open_standard_for_filling`, each quoting the paragraph's current text), accepts the fills, leaves every value not given as `[●]`, puts open questions in the margin as "AKLA Comments", keeps numbering, styles and the contents page, and files the result as a new version in the project; refused if the standard was replaced since it was opened (`templateHash`); refused, with a list of what differs, if the filled file's format differs from the standard's (`FORMAT_GATE=report` saves it with the list as a warning); for a firm pack also `write`, `repeat_block`, `add_row` and `remove_block` in the pack's kinds; up to 300 changes a call, one fill at a time on the Hub (a second is told to try again in a minute); the reply lists what could not be filled and why, the blanks left in the body, and that the standard's footnote drafting notes remain; refused, naming the ids, when a part the type's clause list always has is missing (every such part for a shell pack, one the fill took out for a form) until `confirmedOmissions` names them; new clauses and wording points in what was written get AKLA comments, with a clause-list line and a wording line in the reply |
-| `show_document_paragraphs` (versionId, query?, from?, to?) | A Word version's paragraphs numbered ¶n with their exact text, found by the words the lawyer highlighted (whitespace, curly quotes, dashes and list numbers forgiven; a passage over several paragraphs finds each one) with two paragraphs either side and the heading above, or a range of at most 200; with the operations protocol and a `fileHash` the mark-up must echo; says when changes are still waiting and when a newer version exists; Word versions only |
-| `apply_tracked_changes` (versionId, ops, fileHash, label?, instruction?, confirmedOmissions?) — saves | Writes the changes into the lawyer's own Word file as tracked changes by "AKLA AI" and remarks as "AKLA Comments" margin comments, nothing accepted, and files it as the next version of the same document ("Marked up in claude.ai — <date>"); one change row per tracked change anchored to the new version, so its Changes list in the Hub accepts or rejects each in the file; waiting changes of the version marked up travel with it; refused with nothing saved if the file changed since it was listed, if a newer version exists, or if the result's format differs from the version it was made from; for a document of a type with a clause list, refused when a change takes out a part the firm always has, until `confirmedOmissions` names it; wording points in what was written (the type's style sheet, or the firm-wide one) and new headings get AKLA comments; up to 300 changes a call, one mark-up at a time |
-| `make_clean_copy` (versionId, acceptAll?, label?) — saves | Files a further version with AKLA AI's changes accepted as the lawyer decided them in the Hub, other people's tracked changes and the margin comments left; refused while a change is waiting unless `acceptAll` (the lawyer's word, recorded as their decision); format-checked against the version |
-| `start_review` (versionId) — saves (a record, then the filed version) | Starts the Hub's three-pass review (legal and citations, formatting and structure, content and conflicts; the law that applies looked up online first, as in the Hub, a downloaded law added to the library from the server under the lawyer's name) of one Word version on the server and answers within seconds with a runId; when complete the review files itself: its findings as tracked changes by "AKLA AI" in the next version ("Review suggestions placed — <date>", marked AI-generated), one change row each, decided in that version's Changes list or the panel, nothing placed if a newer version was saved meanwhile; one review on the server at a time (the Hub chat's included), a second review of the same version refused while one runs, three a day per person; a review cut off by a restart is marked failed with a sentence saying to start again |
-| `get_review` (runId, from?) | The run's progress ("still running, started N s ago"), then where it was filed (the new version's id and Hub page, its Changes counts, the findings that could not be placed; with the panel trial on, the changes panel) or why nothing was filed, its passes, coverage and law lookup, and the findings by clause, numbered, with original, suggested wording, reason, pass and where each went, paged |
-| `apply_review_to_version` (runId, exclude?, label?) — saves | Rarely needed now that a review files itself: places a filed review's findings again, less those the lawyer excluded (by number or id), as a fresh next version after the filed one (refused once a change there is decided: reject it there instead), or files a complete review the automatic filing could not; one change row each for the Hub's Changes list and the panel; excluded findings are recorded as rejected; refused if the run is not complete or the document has a newer version; lists the findings that could not be placed and why; format-checked |
-| `set_project_instructions` (projectId, content) — saves | Writes the project's standing instructions (the Project Context every Hub chat and overview sees), replacing the whole text; recorded with who wrote it and when |
-| `label_version` (versionId, label) — saves | Gives one version a short label (up to 120 characters), replacing any it had |
-| `rename_document` (documentId or versionId, title) — saves | Changes a document's title only; its type, status and versions are untouched (the type is changed on the Hub) |
-| `set_document_status` (documentId or versionId, status) — saves | Moves a document along the status line (not started → drafting → internal review → with counterparty → negotiation → finalized → executed) |
-| `create_document_record` (projectId, title, documentTypeId?) — saves | An empty document record on a project, status drafting, created by the lawyer, for a first version to be saved into |
-| `reindex_document` (versionId) — saves | Asks the Hub to read one version again (text, index card, checks); a version already queued or being read is left alone |
-
-Every project, version and project passage in an answer carries an
-"Open in Hub: https://…" line (the site's address is `CONNECTOR_HUB_URL`),
-so the lawyer can open it where it lives. The first eight tools live in
-`chat-service/connector/tools.js`; the rest are modules under
-`chat-service/connector/tools/` (its README gives the shape), loaded when
-the connector starts, and `MODULE_TOOL_NAMES` in tools.js lists them for
-the tests.
-
-`find_precedent_clauses` runs the Precedent tab's search, which embeds the
-question and the candidate paragraphs with Voyage (the firm's account is on
-the free tier, three calls a minute). Voyage takes 64 paragraphs a request,
-so the connector caps the pool at 64 (the Hub's own tab embeds up to 320,
-six requests): a connector search is two Voyage calls, the question and
-the pool. It also runs one at a time and tells a second caller to try again
-in a moment; it rewrites the question with synonyms only when
-`ANTHROPIC_API_KEY` is in the connector's environment.
-
-It uses the assistant's own search (`chat-service/libraryTools.js`,
-`retrieve.js`), so what it finds is what the Hub's chat would find.
-
-## Seeing the document beside the chat
+### Seeing the document beside the chat
 
 The companion (`hub-companion/`) is a small Chrome extension that watches
 a claude.ai chat for the connector's "Open in Hub" links and shows that
@@ -344,7 +538,7 @@ sits under claude.ai, `vercel.json` names `https://claude.ai` in
 sign-in (the browser partitions it under claude.ai), so a lawyer signs in
 once in the drawer and once in Chrome's side panel if they use both.
 
-## Trial: changes panel inside Claude's replies
+### Trial: changes panel inside Claude's replies
 
 A one-day trial of **MCP Apps** (interactive panels Claude draws under a
 tool's reply), to find out whether the Claude desktop app, claude.ai and
@@ -417,88 +611,7 @@ connectors' panels (anthropics/claude-ai-mcp issue 61), not a fault here;
 an organisation setting (`disableNonessentialServices` on Claude Desktop)
 or a network block on `*.claudemcpcontent.com` also hides every panel.
 
-## What it cannot do (this version)
-
-- It never **deletes** or replaces anything: a save is always a new
-  version number, and a save onto a version a colleague has since
-  superseded is refused with "A newer version exists". There is no delete
-  tool. Reviews stay on the Hub for now (a later slice).
-- It does not see the Hub's **chats or chat files** (`ai-chat-files`),
-  timesheets, clients' contact details or anything outside projects,
-  documents, precedents, the firm's skills and the law library. A skill's
-  scripts and templates run only in the Hub: `read_skill` gives the
-  instructions, not a way to run them.
-- Each tool call is on its own: source numbers start at 1 in every result
-  (the Hub's chat keeps one numbering for a whole conversation).
-- Case law is not included (the Hub's rule).
-- Nothing is logged in the Hub about what a lawyer asked in claude.ai; the
-  connector's journal records which tool was called by whom and how long it
-  took, not the question.
-
-## How it works
-
-```
-claude.ai ──https──> Caddy (aklachat.duckdns.org)
-                        ├─ /mcp, /oauth/*, /.well-known/oauth-* ──> hub-connector  127.0.0.1:8095
-                        └─ everything else                       ──> chat-service   127.0.0.1:8092
-```
-
-**Transport.** MCP over Streamable HTTP at `POST /mcp`, stateless: every
-request gets its own MCP server, so a restart loses nothing and no session
-table is needed. `GET /mcp` answers 405.
-
-**Sign-in and tokens (OAuth 2.1).** The connector is its own authorization
-server. claude.ai reads `/.well-known/oauth-authorization-server` and
-`/.well-known/oauth-protected-resource`, registers itself at
-`POST /oauth/register` (dynamic client registration; public client, PKCE
-S256 required), sends the lawyer to `GET /oauth/authorize`, and exchanges
-the code at `POST /oauth/token`. The authorize page is a server-rendered
-form (`connector/pages.js`): email, password, authenticator code, and a line
-naming the address the lawyer will be sent back to. The server signs the
-lawyer in against Supabase Auth with the publishable key exactly as the site
-does (`signInWithPassword`, then the TOTP challenge when the account's next
-assurance level is aal2), checks `is_firm_member` (profiles with
-`status = 'approved'`), drops that throwaway Supabase session with a *local*
-sign-out (the lawyer's own Hub sessions on their laptop and phone are never
-touched), and issues its own tokens:
-
-- access token `akh_t_…`, one hour; refresh token `akh_r_…`, thirty days,
-  rotated on every use in one conditional update. A rotated refresh token
-  presented again within 60 seconds (a lost response, two conversations
-  refreshing together) gets a fresh pair in the same sign-in; presented
-  later, it counts as leaked and the whole sign-in is revoked at once.
-  Authorization code `akh_a_…`, five minutes, single use.
-- A client may only register redirect addresses on `claude.ai` or
-  `claude.com` (and their subdomains; `CONNECTOR_REDIRECT_HOSTS` to change),
-  so the firm's sign-in page cannot be pointed at an outsider's address.
-  `http://localhost` is accepted only with `CONNECTOR_ALLOW_LOOPBACK=1` on a
-  dev box. Two scopes exist: `hub:read` (search and read) and `hub:write`
-  (save new versions into projects). The 401 challenge and the discovery
-  documents name both, so claude.ai asks for both; a client that asks for
-  neither is granted both (the owner's choice); a scope the connector does
-  not know is dropped rather than refused, and the token response says what
-  was granted. A token issued before `hub:write` existed carries `hub:read`
-  only, through every refresh, until the lawyer reconnects; such a sign-in
-  is never shown the saving tools and is told so if it calls one.
-- Only SHA-256 hashes are stored, in `connector_clients`,
-  `connector_auth_codes` and `connector_tokens`
-  (`supabase/migrations/20261019150000_connector_tokens.sql`, service role
-  only). No Supabase JWT is ever sent to claude.ai.
-- The sign-in form is rate-limited: five failures per email *and address*,
-  twenty per address, in fifteen minutes (an outsider posting wrong
-  passwords for a partner's email locks out only their own address);
-  registrations thirty an hour per address. Every refusal is logged with
-  the email and address.
-- On every `/mcp` call the bearer token is checked (cached a minute) and
-  the firm membership asked afresh (one `is_firm_member` call, as the site
-  pays on every query); every refresh asks too and ends the sign-in when the
-  answer is no. An approval withdrawn on the Team page cuts the connector
-  off on the next request.
-
-**Data scoping.** Tools run with the service role and apply the Hub's rule
-for a firm member: every approved member sees every project, document,
-precedent and Act, as the site does. `list_projects` hides closed projects
-unless `includeClosed` is true. Results are text, at most 30,000 characters.
+#### How the writes worked
 
 **Writes** (`connector/projectWrites.js`). Every saving tool is marked for
 claude.ai as not read-only *and* destructive (`WRITE` in `app.js`), so
@@ -538,169 +651,3 @@ function. A refusal before the statement (not found, same value, too long)
 is recorded as `refused`, a database error as `failed`. None needs the
 connector-writes migration beyond the `connector_actions` table.
 
-## Administrators
-
-Withdraw one person's access (they will be asked to sign in again; an
-access token already in the minute's cache keeps working for up to a
-minute, every refresh is refused at once):
-
-```sql
-update public.connector_tokens set revoked_at = now()
- where revoked_at is null
-   and user_id = (select id from auth.users where email = 'name@akla.com.pk');
-```
-
-Withdraw everyone (after a suspected leak, or to force a fresh sign-in):
-
-```sql
-update public.connector_tokens set revoked_at = now() where revoked_at is null;
-```
-
-Removing a person's approval on the Team page (profiles.status) also stops
-the connector on their next request, with no SQL.
-
-See who is connected (`rotated_at` marks a refresh token already replaced
-by its successor):
-
-```sql
-select u.email, t.kind, t.created_at, t.last_used_at, t.expires_at
-  from public.connector_tokens t join auth.users u on u.id = t.user_id
- where t.revoked_at is null and t.rotated_at is null and t.expires_at > now()
- order by t.created_at desc;
-```
-
-Prune old rows (codes a day past expiry, tokens a week past): `select public.connector_prune();`
-
-See what the connector has saved, and by whom (the record never holds the
-document's text):
-
-```sql
-select u.email, a.tool, a.outcome, a.label, a.project_id, a.version_id, a.created_at
-  from public.connector_actions a join auth.users u on u.id = a.user_id
- order by a.created_at desc limit 50;
-```
-
-The write caps are per person: 30 rows in the last hour, 200 in the last
-day (`HOURLY_CAP`, `DAILY_CAP` in `connector/projectWrites.js`). To stop
-one person saving without withdrawing their reading, block the saving
-tools for them under Tool permissions in claude.ai; to stop everything,
-withdraw their tokens as above.
-
-**Rotating.** The connector has no signing key to rotate: tokens are random
-and stored hashed. To rotate the Supabase keys, change them in
-`/opt/chat-service/.env` and `sudo systemctl restart hub-connector` (and
-chat-service, index-worker). To make every lawyer sign in afresh, run the
-"withdraw everyone" line. To start again completely (new client ids too):
-`delete from public.connector_clients;` (cascades to codes and tokens);
-each lawyer then removes and re-adds the connector in claude.ai.
-
-**Settings** (`hub-connector.service`): `CONNECTOR_PORT` (8095),
-`CONNECTOR_ISSUER` (`https://aklachat.duckdns.org`; the issuer in the
-discovery documents and the resource claude.ai asks for),
-`CONNECTOR_REDIRECT_HOSTS` (comma-separated; default `claude.ai,claude.com`),
-`CONNECTOR_HUB_URL` (the site's address for the "Open in Hub" lines on
-results; default `https://akla-interface.vercel.app`) and
-`CONNECTOR_ALLOW_LOOPBACK` (never on the VM), and `CONNECTOR_APPS` (`on`
-turns on the panels trial above; off when unset). The rest comes from
-`/opt/chat-service/.env`, including `FORMAT_GATE` (shared with
-chat-service): `enforce`, the default, refuses a fill whose format differs
-from the standard's; `report` saves it anyway and puts what differs in the
-reply as a warning. Change it in `.env` and restart both services. Saving has no setting of its own: the scope
-`hub:write` is granted at every sign-in, the caps are fixed in
-`connector/projectWrites.js`, and the migration below must be applied.
-
-**Logs:** `sudo journalctl -u hub-connector -f`. One line per sign-in,
-registration and tool call (tool, user id, length, milliseconds), and a
-line for every refusal with its reason.
-
-## Deploying (manual, in this order)
-
-1. **Migrations.** Apply `supabase/migrations/20261019150000_connector_tokens.sql`
-   to the project (SQL editor or the management API). Safe to run twice.
-   Until it is applied, the connector starts but every registration and
-   sign-in fails with "Could not save…" in its journal. Then
-   `supabase/migrations/20261020100000_search_project_content_as.sql`,
-   which gives `search_everything` its search as the signed-in lawyer (the
-   site's own `search_project_content` becomes a wrapper around it; also
-   safe to run twice). Until it is applied `search_everything` answers with
-   a sentence naming the migration and every other tool works. Confirm with
-   `select has_function_privilege('service_role', 'public.search_project_content_as(uuid,text,uuid,text,boolean,integer,integer)', 'execute');`
-   Then, before any saving tool is deployed,
-   `supabase/migrations/20261020120000_connector_writes.sql`:
-   `save_document_version_as` (service role only; the site's
-   `save_document_version` becomes a wrapper around it, so a save on the
-   site must be tried once afterwards) and the `connector_actions` record.
-   Safe to run twice. Confirm with
-   `select has_function_privilege('service_role', 'public.save_document_version_as(uuid,uuid,uuid,uuid,boolean,uuid,text,text,text,boolean,text,text)', 'execute');`
-   and `select count(*) from public.connector_actions;`. After deploying,
-   each lawyer removes and re-adds the connector in claude.ai (a token from
-   before carries `hub:read` only), checks the sign-in page's wording, and
-   sets the saving tools to "Needs approval" under Tool permissions.
-   Before the mark-up tools (slice 4) are deployed,
-   `supabase/migrations/20261020130000_connector_change_rows.sql`: the
-   `version_change_heads` table, where a decision made in a marked-up
-   version's Changes list keeps the decided file (the version's own file
-   is never rewritten). Safe to run twice. Confirm with
-   `select count(*) from public.version_change_heads;`. Until it is applied
-   the three tools and the version's Changes list work, but deciding a
-   change in that list fails with the table missing.
-2. **Code.** From the repo, `chat-service/deploy.sh`. It copies
-   `connector/*.js` and `connector/tools/*.js` to
-   `/opt/chat-service/connector/` (with `firmRules.js`,
-   `documentInsight.js` and `versionChanges.js` at the service root), installs
-   `hub-connector.service` (install + restorecon, as for the index worker),
-   runs `npm install` (which adds `@modelcontextprotocol/sdk` and `zod`), and
-   restarts chat-service, index-worker and hub-connector. The last lines
-   print both health checks and a NOTE if Caddy is not routing yet.
-3. **Caddy.** Replace the `aklachat.duckdns.org` block in
-   `/etc/caddy/Caddyfile` on the VM with the one in `chat-service/Caddyfile`
-   (the `@connector` matcher sends `/mcp`, `/oauth/*` and the two
-   `.well-known` paths to 8095; everything else stays on 8092). Then:
-   One command does this, with a backup and a validate: `bash chat-service/caddy-connector.sh`.
-   Otherwise, by hand:
-   `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`.
-4. **Check.** `curl -s https://aklachat.duckdns.org/.well-known/oauth-authorization-server`
-   should return the JSON with `"issuer":"https://aklachat.duckdns.org"`;
-   `curl -s -X POST https://aklachat.duckdns.org/mcp` should return 401 with a
-   `WWW-Authenticate` header. Then add the connector in claude.ai (steps
-   above) with your own account and run one search.
-
-Rolling back: `sudo systemctl disable --now hub-connector`, restore the
-Caddy block, reload Caddy. The tables can stay.
-
-## What cannot be known until it runs on the VM
-
-- Which exact OAuth steps claude.ai's connector client takes in October
-  2026 (whether it registers once per user or once per workspace, whether
-  it sends `resource`, which redirect URI it registers). The server follows
-  the published specification (RFC 8414, 9728, 7591, PKCE S256, refresh
-  rotation) and accepts both public and confidential clients, so it should
-  not matter; the journal shows what arrived if it does. One thing to watch:
-  the redirect URI claude.ai registers must be on `claude.ai` or
-  `claude.com`. If the journal shows a registration refused with
-  `invalid_redirect_uri` naming another host, add that host to
-  `CONNECTOR_REDIRECT_HOSTS` in `hub-connector.service` and restart.
-- The 401 challenge names `/.well-known/oauth-protected-resource/mcp`
-  (the RFC 9728 path-inserted form for a resource at `/mcp`); the root
-  document is served too for a client that looks there first.
-- Whether claude.ai's edge reaches the VM quickly enough for a search: the
-  Hub's search returns within 12 seconds (its deadline); a document read
-  from the file can take longer for a scanned PDF. If claude.ai times out,
-  lower the chunk asked for or wait for the index worker to read the file.
-- The SDK (`@modelcontextprotocol/sdk` 1.32.1, `engines >= 18`) was run
-  here on Node 26; the VM has Node 20.20. The grep for Node 22-only
-  builtins is clean in our code; the SDK's own `dist` was checked for the
-  same names and uses none. The first start on the box is the proof.
-- Saving (slice 2), once the connector-writes migration is applied and the
-  connector reconnected in claude.ai: that the first save prompts "Allow
-  once / Always allow" (every saving tool is marked destructive for now,
-  the one documented way to make claude.ai ask; if a not-read-only tool
-  also prompts on its own, the new-version-only saves can be relaxed); that
-  the sign-in page's new copy shows; that `save_document_version_as`, owned
-  by postgres, can still read `storage.objects` for its "uploaded file is
-  unavailable" check (the site's original ran as the signed-in user); how
-  long one `save_draft_to_project` takes on the box (python3, `.akla-venv`
-  and `akla/build_docx.py` beside `aklaRender.js` under `/opt/chat-service`;
-  the local machine has no venv, so the tests stub the renderer); and that
-  `read_skill` on an uploaded skill returns the SKILL.md body (written to
-  `ai_skills.instructions` at upload) rather than only its description.

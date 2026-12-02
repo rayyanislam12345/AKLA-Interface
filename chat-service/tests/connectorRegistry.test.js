@@ -1,6 +1,7 @@
 // The connector's tool registry (connector/tools.js loadToolModules and the
-// `modules` deps of createHubTools), the Hub links every result carries
-// (connector/hubLinks.js), and get_firm_rules (connector/tools/firmRules.js):
+// `modules` deps of createHubTools), the Hub links the Hub's own chat still
+// builds (connector/hubLinks.js; since 2 Dec 2026 the connector's results
+// carry ids, not addresses), and get_firm_rules (connector/tools/firmRules.js):
 // a module's tools follow the built-in eight in file order, get the readers
 // and helpers, answer through the same clip-and-log wrapper, and a module
 // that is the wrong shape or repeats a name is refused at startup.
@@ -26,7 +27,7 @@ function moduleDir(files) {
 }
 
 const ARRAY_MODULE = `export default [{ name: 'say_hello', title: 'Hello', description: 'Says hello to whoever asks, which is enough of a description for a test.', inputSchema: {}, async run(input, ctx) { return 'hello ' + (ctx.userId ?? 'nobody'); } }];`;
-const FUNCTION_MODULE = `export default (deps) => [{ name: 'show_deps', title: 'Deps', description: 'Reports what the registry handed the module, so the test can see it.', inputSchema: {}, async run() { return [typeof deps.supabase, deps.voyageKey, deps.hubUrl, Object.keys(deps.helpers).sort().join(','), deps.helpers.open('project', 'p1'), typeof deps.library.searchLaw].join('|'); } }, { name: 'too_long', description: 'Answers more than the cap, to show the wrapper clips a module\\'s result too.', inputSchema: {}, async run() { return 'x'.repeat(${MAX_RESULT_CHARS * 2}); } }];`;
+const FUNCTION_MODULE = `export default (deps) => [{ name: 'show_deps', title: 'Deps', description: 'Reports what the registry handed the module, so the test can see it.', inputSchema: {}, async run() { return [typeof deps.supabase, deps.voyageKey, Object.keys(deps.helpers).sort().join(','), typeof deps.library.searchLaw, [deps.hubUrl, deps.writes, deps.uploads, deps.apps].every((v) => v === undefined) ? 'no site, writes, uploads or apps' : 'stale deps'].join('|'); } }, { name: 'too_long', description: 'Answers more than the cap, to show the wrapper clips a module\\'s result too.', inputSchema: {}, async run() { return 'x'.repeat(${MAX_RESULT_CHARS * 2}); } }];`;
 
 test('loadToolModules reads the directory in name order and keeps each default export', async () => {
   const { dir, done } = moduleDir({ 'b_second.js': FUNCTION_MODULE, 'a_first.js': ARRAY_MODULE, 'notes.md': 'not a module' });
@@ -43,11 +44,11 @@ test('a module\'s tools follow the built-in eight, get the deps, and answer thro
   const { dir, done } = moduleDir({ 'b_second.js': FUNCTION_MODULE, 'a_first.js': ARRAY_MODULE });
   try {
     const lines = [];
-    const list = make({ modules: await loadToolModules(dir), hubUrl: 'https://hub.test/', log: (l) => lines.push(l) });
+    const list = make({ modules: await loadToolModules(dir), log: (l) => lines.push(l) });
     assert.deepEqual(list.map((t) => t.name), [...BUILT_IN_TOOL_NAMES, 'say_hello', 'show_deps', 'too_long']);
     const byName = Object.fromEntries(list.map((t) => [t.name, t]));
     assert.equal(await byName.say_hello.run({}, { userId: 'u1' }), 'hello u1');
-    assert.equal(await byName.show_deps.run({}, { userId: 'u1' }), 'object|v|https://hub.test|link,matterById,needProject,needVersion,open,passagesOf,showPassages,textOf,textOfBytes,versionById,versionName|Open in Hub: https://hub.test/ai/p/p1?embed=1&host=pane|function');
+    assert.equal(await byName.show_deps.run({}, { userId: 'u1' }), 'object|v|matterById,needProject,needVersion,passagesOf,showPassages,textOf,textOfBytes,versionById,versionName|function|no site, writes, uploads or apps');
     const clipped = await byName.too_long.run({}, { userId: 'u1' });
     assert.equal(clipped.length, MAX_RESULT_CHARS);
     assert.match(clipped, /\[Cut here:/);
@@ -93,15 +94,17 @@ test('get_firm_rules returns the Hub\'s own rules, by task, in the connector\'s 
   assert.equal(await tool.run({}, { userId: 'u1' }), draft, 'draft is the default');
   // The search comes first and unconditionally (claude.ai retrieves nothing up front), then the Hub's own LOOKING THINGS UP sentence.
   assert.match(draft, /^AKLA's rules for drafting from the Hub\. Follow them for the whole task\.\n\nSEARCH FIRST: before you draft or answer on a point that turns on a law, a precedent or a project's documents, search: search_precedents \(or find_precedent_clauses\) and search_law_library, and search_project_documents for a project; nothing is retrieved for you here\. Ground every legal statement in a passage you have been shown and cite it by number; distinguish what the project's documents say, what the firm's precedent shows, and what the law itself provides, naming the Act and section when you rely on a statute\.[^\n]*\n\nLOOKING THINGS UP: you have tools — search_precedents, search_law_library, read_act_section, and for a project list_projects, /);
-  // The very strings server.js prompts with, so the two cannot drift.
-  assert.ok(draft.includes(FIRM_MARKDOWN_RULES));
+  // The very strings server.js prompts with, so the two cannot drift. The house Markdown shape is not among them: it is the Hub's own render, and claude.ai writes the document itself.
+  assert.ok(!draft.includes(FIRM_MARKDOWN_RULES));
   assert.ok(draft.includes(COMPLETENESS_RULES));
   assert.ok(draft.includes(CONNECTOR_GROUNDING) && draft.includes(CONNECTOR_SOURCING) && draft.includes(CONNECTOR_CITING));
   assert.ok(draft.indexOf(CONNECTOR_GROUNDING) < draft.indexOf(CONNECTOR_SOURCING));
   assert.doesNotMatch(draft, /look_up_law_online/, 'the connector has no online lookup');
   assert.doesNotMatch(draft, /this project's documents/, 'claude.ai is not inside one project');
   assert.ok(!draft.includes(ARTIFACT_RULES) && !draft.includes('<artifact kind='), 'the Hub panel\'s artifact tag is not for claude.ai');
-  assert.match(draft, /do not wrap it in the Hub's <artifact> tag/);
+  // Since 2 Dec 2026 nothing is filed from claude.ai: the draft is delivered in the chat.
+  assert.match(draft, /\n\nDELIVERING: write the document in the chat, whole, in the firm's style, as a Word file when the lawyer wants one\. Nothing here files or saves into the Hub/);
+  assert.doesNotMatch(draft, /FILING:|fill_standard_to_project|save_draft_to_project|upload_file_to_project|Open in Hub/);
   assert.match(draft, /numbered from 1 within that result/);
   assert.match(draft, /Quote statutory text only from a passage in front of you, word for word; to quote a provision you have not been shown in full, read it with read_act_section first/);
   const answer = await tool.run({ task: 'answer' }, { userId: 'u1' });

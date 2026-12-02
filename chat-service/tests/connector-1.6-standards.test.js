@@ -7,8 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHubTools, loadToolModules, BUILT_IN_TOOL_NAMES, MAX_RESULT_CHARS, MAX_READ_CHARS } from '../connector/tools.js';
-import { DEFAULT_HUB_URL } from '../connector/hubLinks.js';
-import standards, { plainTextOf, standardLink, openStandard, conditionsOf, decisionText, decisionsText, DECISIONS_PAGE_CHARS, TYPES_PER_PAGE } from '../connector/tools/standards.js';
+import standards, { plainTextOf, conditionsOf, decisionText, decisionsText, DECISIONS_PAGE_CHARS, TYPES_PER_PAGE } from '../connector/tools/standards.js';
 import { QUESTIONNAIRES } from '../questionnaire.js';
 
 const T_RFP = '2179ed80-e868-424f-9c72-29d5c6d88648';
@@ -88,30 +87,23 @@ test('plainTextOf keeps extracted text as it is and turns a seeded HTML standard
   assert.equal(plainTextOf(null), '');
 });
 
-test('a standard links to its page on the Hub', () => {
-  assert.equal(standardLink(T_CA), `${DEFAULT_HUB_URL}/precedent-library/standardize/${T_CA}`);
-  assert.equal(openStandard(T_CA, 'https://hub.test/'), `Open in Hub: https://hub.test/precedent-library/standardize/${T_CA}`);
-  assert.throws(() => standardLink(''), /needs a document type id/);
-});
-
-test('list_document_types groups the types by category with ids, standards, questionnaires and Hub links', async () => {
-  const { run, supabase } = tools({ hubUrl: 'https://hub.test' });
+test('list_document_types groups the types by category with ids, standards and questionnaires', async () => {
+  const { run, supabase } = tools();
   const out = await run('list_document_types', {});
   // The Concession Agreement and the Board Resolution have their decisions from the data files, by name (questionnaire.js questionnaireFor).
   assert.match(out, /^5 document types on the Hub: 3 with a standard, 3 with a drafting questionnaire\. read_standard reads a standard's text; get_drafting_decisions lists a type's drafting decisions\./);
   // Categories in alphabetical order, a type without one under Other.
   const heads = [...out.matchAll(/^[A-Z][A-Z ]+$/gm)].map((m) => m[0]);
   assert.deepEqual(heads, ['CORPORATE', 'INFRASTRUCTURE', 'OTHER', 'PROCUREMENT']);
-  assert.match(out, new RegExp(`- RFP Volume I\\n  documentTypeId: ${T_RFP}\\n  Word standard: RFP Volume I standard\\.docx, updated 18 Sept 2026\\n  Open in Hub: https://hub\\.test/precedent-library/standardize/${T_RFP}\\n  drafting questionnaire: ${RFP.questions.length} decisions \\(get_drafting_decisions\\)`));
-  assert.match(out, new RegExp(`- Concession Agreement\\n  documentTypeId: ${T_CA}\\n  Word standard: Standard Concession Agreement \\[AKLA\\]\\.docx, updated 1 Oct 2026\\n  Open in Hub: `));
+  assert.match(out, new RegExp(`- RFP Volume I\\n  documentTypeId: ${T_RFP}\\n  Word standard: RFP Volume I standard\\.docx, updated 18 Sept 2026\\n  drafting questionnaire: ${RFP.questions.length} decisions \\(get_drafting_decisions\\)`));
+  assert.match(out, new RegExp(`- Concession Agreement\\n  documentTypeId: ${T_CA}\\n  Word standard: Standard Concession Agreement \\[AKLA\\]\\.docx, updated 1 Oct 2026\\n`));
   // A type with a style sheet and a clause list says so, and where they are.
   assert.match(out, /- Concession Agreement\n[\s\S]*?  drafting questionnaire: \d+ decisions \(get_drafting_decisions\)\n  the firm's rules for it: its own style sheet \("concession-agreement", on top of the firm-wide one: get_firm_rules with this documentTypeId\); a clause list of \d+ parts in the firm's order[^\n]*open_standard_for_filling lists it[^\n]*get_clause_examples/);
   assert.doesNotMatch(out, /Non-Disclosure Agreement\n[^-]*the firm's rules for it/, 'a kind with neither has no such line');
   assert.match(out, new RegExp(`- Non-Disclosure Agreement\\n  documentTypeId: ${T_NDA}\\n  no standard yet\\n`));
-  assert.match(out, /- Seeded Agreement\n  documentTypeId: [^\n]+\n  standard text \(no Word file\), updated 28 Aug 2026\n  Open in Hub: /);
-  assert.doesNotMatch(out, /Seeded Agreement[\s\S]{0,300}drafting questionnaire/, 'a questionnaire key the service does not know is not offered');
+  assert.match(out, /- Seeded Agreement\n  documentTypeId: [^\n]+\n  standard text \(no Word file\), updated 28 Aug 2026\n\n/, 'a questionnaire key the service does not know is not offered: the block ends after its standard');
   assert.match(out, /OTHER\n- Board Resolution\n/);
-  assert.equal((out.match(/Open in Hub:/g) ?? []).length, 3, 'one link per standard, none for a type without one');
+  assert.doesNotMatch(out, /Open in Hub/, 'ids, not addresses: read_standard takes the documentTypeId');
   assert.equal(supabase.calls.length, 1, 'one query');
   assert.match(supabase.calls[0], /^document_types: id, name, category, questionnaire, skeleton, decisions, standard:document_type_templates\(/);
   assert.match(out, /\n\n\[End of the list\.\]$/);
@@ -121,7 +113,7 @@ test('list_document_types groups the types by category with ids, standards, ques
 
 test('list_document_types pages a long list, repeating the category on a new page, and says where it continues', async () => {
   const types = Array.from({ length: TYPES_PER_PAGE + 50 }, (_, i) => ({ id: `t${i}`, name: `Type ${String(i).padStart(3, '0')}`, category: i % 2 ? 'Corporate' : 'Infrastructure', questionnaire: null, standard: { filename: `Standard ${i}.docx`, storage_path: `standards/t${i}/1.docx`, updated_at: '2026-09-18T08:00:00Z' } }));
-  const list = createHubTools({ supabase: fakeSupabase({ document_types: types }), voyageKey: 'v', log: () => {}, hubUrl: 'https://hub.test', modules: [standards] });
+  const list = createHubTools({ supabase: fakeSupabase({ document_types: types }), voyageKey: 'v', log: () => {}, modules: [standards] });
   const tool = list.find((t) => t.name === 'list_document_types');
   assert.ok(tool.inputSchema.page, 'pages with page');
   const run = (input) => tool.run(input, { userId: 'u1' });
@@ -140,14 +132,14 @@ test('list_document_types pages a long list, repeating the category on a new pag
   assert.equal(await run({ page: 3 }), 'The Hub has 150 document types, on 2 pages; there is no page 3.');
 });
 
-test('read_standard returns the text in slices with the format rules, the Hub link and where to continue', async () => {
-  const { run } = tools({ hubUrl: 'https://hub.test' });
+test('read_standard returns the text in slices with the format rules and where to continue', async () => {
+  const { run } = tools();
   const first = await run('read_standard', { documentTypeId: T_RFP });
-  assert.match(first, new RegExp(`^The firm's standard for RFP Volume I \\(RFP Volume I standard\\.docx, a Word file\\), updated 18 Sept 2026 — characters 1–62 of 62\\.\\nThis type has a drafting questionnaire: get_drafting_decisions lists its decisions\\.\\nThe firm's rules for it: its own style sheet \\("rfp", on top of the firm-wide one: get_firm_rules with this documentTypeId\\); get_clause_examples gives the firm's own versions of a clause\\.\\nOpen in Hub: https://hub\\.test/precedent-library/standardize/${T_RFP}\\n\\nFORMAT RULES \\(how the Word file is laid out; a draft of this type follows them\\):\\nClauses are numbered 1, 1\\.1, 1\\.1\\.1; headings in bold capitals; body Arial 11\\.\\n\\nTEXT:\\n\\nVOLUME I\\n\\nINSTRUCTIONS TO BIDDERS\\n\\n1\\. The Agency invites bids\\.\\n\\n\\[End of the standard\\.\\]$`));
+  assert.match(first, new RegExp(`^The firm's standard for RFP Volume I \\(RFP Volume I standard\\.docx, a Word file\\), updated 18 Sept 2026 — characters 1–62 of 62\\.\\nThis type has a drafting questionnaire: get_drafting_decisions lists its decisions\\.\\nThe firm's rules for it: its own style sheet \\("rfp", on top of the firm-wide one: get_firm_rules with this documentTypeId\\); get_clause_examples gives the firm's own versions of a clause\\.\\n\\nFORMAT RULES \\(how the Word file is laid out; a draft of this type follows them\\):\\nClauses are numbered 1, 1\\.1, 1\\.1\\.1; headings in bold capitals; body Arial 11\\.\\n\\nTEXT:\\n\\nVOLUME I\\n\\nINSTRUCTIONS TO BIDDERS\\n\\n1\\. The Agency invites bids\\.\\n\\n\\[End of the standard\\.\\]$`));
 
   // A long standard comes in slices; no rules line when there are none.
   const a = await run('read_standard', { documentTypeId: T_CA, chars: 5000 });
-  assert.match(a, /^The firm's standard for Concession Agreement \(Standard Concession Agreement \[AKLA\]\.docx, a Word file\), updated 1 Oct 2026 — characters 1–5,000 of [\d,]+\.\nThis type has a drafting questionnaire: get_drafting_decisions lists its decisions\.\nThe firm's rules for it: its own style sheet \("concession-agreement"[^\n]*a clause list of \d+ parts[^\n]*\nOpen in Hub: /);
+  assert.match(a, /^The firm's standard for Concession Agreement \(Standard Concession Agreement \[AKLA\]\.docx, a Word file\), updated 1 Oct 2026 — characters 1–5,000 of [\d,]+\.\nThis type has a drafting questionnaire: get_drafting_decisions lists its decisions\.\nThe firm's rules for it: its own style sheet \("concession-agreement"[^\n]*a clause list of \d+ parts[^\n]*\n/);
   assert.doesNotMatch(a, /FORMAT RULES/);
   assert.match(a, /\n\n\[The standard continues: call read_standard again with from: 5000\.\]$/);
   const body = a.slice(a.indexOf('TEXT:\n\n') + 7, a.lastIndexOf('\n\n[The standard continues'));
@@ -201,12 +193,12 @@ test('conditionsOf reads the questionnaire\'s rules off its functions, in words'
 });
 
 test('get_drafting_decisions prints the RFP questionnaire as numbered decisions with options, basis and rules', async () => {
-  const { run } = tools({ hubUrl: 'https://hub.test' });
+  const { run } = tools();
   const out = await run('get_drafting_decisions', { documentTypeId: T_RFP });
-  assert.equal(out, decisionsText(RFP, { type: { id: T_RFP, name: 'RFP Volume I', questionnaire: 'rfp_federal_ppp' }, standard: fixtures().document_type_templates[0], hubUrl: 'https://hub.test' }));
+  assert.equal(out, decisionsText(RFP, { type: { id: T_RFP, name: 'RFP Volume I', questionnaire: 'rfp_federal_ppp' }, standard: fixtures().document_type_templates[0] }));
   assert.match(out, new RegExp(`^Federal PPP RFP — Volume I drafting decisions: the ${RFP.questions.length} drafting decisions the firm's questionnaire asks before RFP Volume I is drafted from the Word standard, in the order the Hub asks them\\.`));
   assert.match(out, /Ask the lawyer each decision in prose, one at a time, in this order; skip one an earlier answer settles, and do not offer an option an earlier answer rules out\. Carry the answers in this conversation: nothing is kept on the Hub\. The Hub asks first: PPP delivery modality\./);
-  assert.match(out, /\nThe firm's Word standard for this type is RFP Volume I standard\.docx; in the Hub each answer is applied to it as tracked changes\. read_standard reads its text\.\nOpen in Hub: https:\/\/hub\.test\/precedent-library\/standardize\//);
+  assert.match(out, /\nThe firm's Word standard for this type is RFP Volume I standard\.docx; in the Hub each answer is applied to it as tracked changes\. read_standard reads its text\.\n/);
   assert.match(out, /\n\nPROJECT STRUCTURE\n\n1\. PPP delivery modality\n   Question: Which PPP delivery modality will the Project use\?\n   Where it sits: Glossary "Project" definition/);
   assert.match(out, /\n   Basis: Bracketed alternative in the RFP; modality menu per standard PPP taxonomy and ADB's Pakistan PPP Landscape note\.\n   Choose one:\n   - Build-Operate-Transfer \(BOT\)\n   - Build-Own-Operate-Transfer \(BOOT\)\n   - Design-Build-Finance-Operate-Transfer \(DBFOT\) — The RFP's current default\n/);
   assert.match(out, /\n\nSTATUS AND APPROVALS\n\n3\. Qualified \/ non-Qualified Project\n   Question: Is this a Qualified Project under the P3A Act\?\n/);
@@ -235,8 +227,8 @@ test('get_drafting_decisions says when a type has no questionnaire, or no Word s
   assert.match(await run('get_drafting_decisions', { documentTypeId: T_CA }), /^Concession agreement drafting decisions: the \d+ drafting decisions the firm's questionnaire asks before Concession Agreement is drafted/);
   assert.match(await run('get_drafting_decisions', { documentTypeId: T_SEEDED }), /^Seeded Agreement has no drafting questionnaire\./, 'a key the service does not know counts as none');
   // A type with the questionnaire but no .docx standard: the decisions still come, with the note the Hub gives.
-  const noFile = decisionsText(RFP, { type: { id: T_RFP, name: 'RFP Volume I' }, standard: { filename: null, storage_path: null }, hubUrl: 'https://hub.test' });
-  assert.match(noFile, /\nThis type has no Word standard yet, so the Hub drafts it the ordinary way; the decisions still apply\.\nOpen in Hub: /);
+  const noFile = decisionsText(RFP, { type: { id: T_RFP, name: 'RFP Volume I' }, standard: { filename: null, storage_path: null } });
+  assert.match(noFile, /\nThis type has no Word standard yet, so the Hub drafts it the ordinary way; the decisions still apply\.\n/);
 });
 
 test('a questionnaire longer than a page comes in pages that say where to continue, never over the cap', async () => {
@@ -248,7 +240,7 @@ test('a questionnaire longer than a page comes in pages that say where to contin
   const type = { id: T_RFP, name: 'Long Type' };
   const pages = [];
   for (let from = 1; ;) {
-    const page = decisionsText(big, { type, standard: null, hubUrl: 'https://hub.test', from });
+    const page = decisionsText(big, { type, standard: null, from });
     pages.push(page);
     assert.ok(page.length <= DECISIONS_PAGE_CHARS + 400 && page.length < MAX_RESULT_CHARS, `page from ${from} is ${page.length} chars`);
     const next = page.match(/\[The decisions continue: call get_drafting_decisions again with from: (\d+)\.\]$/);

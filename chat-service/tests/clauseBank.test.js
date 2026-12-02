@@ -142,7 +142,7 @@ test('get_clause_examples is a read-only connector tool, listed in the pinned or
   const text = typeof out === 'string' ? out : out?.content?.[0]?.text ?? JSON.stringify(out);
   assert.match(text, /1 firm version of “Governing Law” from Escrow Agreement precedents/);
   assert.match(text, /\[Source 1\] SKM58\.docx, 14 \(Governing Law\) — same heading/);
-  assert.match(text, /Open in Hub: .*\/precedent-library/);
+  assert.doesNotMatch(text, /Open in Hub/, 'no address: the connector only reads, and the lawyer works in the chat');
   const none = await tool.run({ documentTypeId: ESCROW, heading: 'Liquidated Damages' }, { userId: 'u' });
   assert.match(typeof none === 'string' ? none : none?.content?.[0]?.text, /No Escrow Agreement precedent .* “Liquidated Damages”.*use these headings \(try one\): Governing Law/s);
   await assert.rejects(tool.run({ documentTypeId: 'nope', heading: 'Fees' }, { userId: 'u' }), /documentTypeId must be a document type id/);
@@ -150,7 +150,7 @@ test('get_clause_examples is a read-only connector tool, listed in the pinned or
 });
 
 test('the tool reply with no headings at all says the library holds none yet', () => {
-  const text = clauseExamplesReply({ type: { name: 'Board Resolution' }, heading: 'Authorisation', examples: [], headings: [], open: () => 'Open in Hub: x' });
+  const text = clauseExamplesReply({ type: { name: 'Board Resolution' }, heading: 'Authorisation', examples: [], headings: [] });
   assert.match(text, /holds no Board Resolution precedents with headings yet/);
   assert.match(text, /New clause — not in the firm's precedents/);
 });

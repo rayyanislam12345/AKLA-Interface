@@ -23,7 +23,6 @@
 import { z } from "zod";
 import { readFrontMatter } from "../../claudeSkills.js";
 import { MAX_READ_CHARS, DEFAULT_READ_CHARS, str, uuid, when, short } from "../tools.js";
-import { hubBase } from "../hubLinks.js";
 
 export const MAX_SKILLS = 300;
 // A page of the list, under the wrapper's 30,000 cap with room for the head
@@ -32,13 +31,6 @@ export const SKILLS_PAGE_CHARS = 24_000;
 const MAX_DESCRIPTION_CHARS = 1_024;
 /** Files of an uploaded skill named in read_skill's head; the rest are counted. */
 export const MAX_FILES_SHOWN = 40;
-
-/** The Hub page skills are managed from: the chat workspace, whose composer opens the Skills dialog (src/components/ai/chat/SkillsDialog.tsx). */
-export function skillsLink(hubUrl) {
-  return `${hubBase(hubUrl)}/ai`;
-}
-
-export const openSkills = (hubUrl) => `Open in Hub: ${skillsLink(hubUrl)}`;
 
 const isZipSkill = (row) => row?.kind === "claude_skill";
 const kindOf = (row) => (isZipSkill(row) ? "uploaded as a Claude skill (.zip)" : "written in the Hub");
@@ -86,7 +78,7 @@ export function skillText(row, names) {
   return out.join("\n");
 }
 
-export default ({ supabase, hubUrl }) => {
+export default ({ supabase }) => {
   const needSkillId = (input) => {
     const id = uuid(input.skillId);
     if (!id) throw new Error("skillId must be a skill id (a UUID). list_skills gives them.");
@@ -125,7 +117,7 @@ export default ({ supabase, hubUrl }) => {
           .limit(MAX_SKILLS);
         if (error) throw new Error(`Could not list the firm's skills: ${error.message}`);
         const rows = data ?? [];
-        if (!rows.length) return `The firm has no skills on the Hub yet. An admin adds one in the Hub's Skills dialog.\n${openSkills(hubUrl)}`;
+        if (!rows.length) return `The firm has no skills on the Hub yet. An admin adds one in the Hub's Skills dialog.`;
         const total = rows.length;
         const start = Math.min(Math.max(1, Number.isInteger(input.from) && input.from > 0 ? input.from : 1), total);
         const names = await namesOf(rows);
@@ -133,7 +125,6 @@ export default ({ supabase, hubUrl }) => {
         const documents = rows.filter((r) => r.produces_document).length;
         const head = [
           `${total} skill${total === 1 ? "" : "s"} on the Hub, by name: ${zips} uploaded as Claude skills, ${total - zips} written in the Hub; ${documents} produce${documents === 1 ? "s" : ""} a document. read_skill gives a skill's instructions.${start > 1 ? ` Skills ${start} to ${total}.` : ""}`,
-          openSkills(hubUrl),
         ].join("\n");
         const parts = [head];
         let used = head.length;
@@ -177,7 +168,6 @@ export default ({ supabase, hubUrl }) => {
           const shown = files.slice(0, MAX_FILES_SHOWN);
           head.push(`Files in the skill (${files.length}; they run only in the Hub, where the skill runs in Anthropic's sandbox): ${shown.join(", ")}${files.length > shown.length ? `, and ${files.length - shown.length} more` : ""}.`);
         }
-        head.push(openSkills(hubUrl));
         if (!text) return `${head.join("\n")}\n\nThe skill holds no instructions text.`;
         const from = Number.isInteger(input.from) && input.from > 0 ? input.from : 0;
         const chars = Math.min(MAX_READ_CHARS, Number.isInteger(input.chars) && input.chars > 0 ? input.chars : DEFAULT_READ_CHARS);

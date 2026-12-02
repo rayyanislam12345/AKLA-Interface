@@ -200,12 +200,9 @@ test('reviewLawLookup is one lookup for both: it reads the project, says what it
   assert.equal(anthropicCaller(null), null, 'no key, no caller');
 });
 
-test('the Hub and the connector both use the shared lookup: server.js under the lawyer\'s token, reviews.js with the server-side ingest', () => {
+test('the Hub uses the shared lookup: server.js under the lawyer\'s token (the connector\'s review tool went on 2 Dec 2026)', () => {
   const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(server, /return sharedReviewLawLookup\(\{ supabase: db, anthropicJson, authHeader, userId, message, signal, notice \}\);/);
-  const reviews = readFileSync(new URL('../connector/tools/reviews.js', import.meta.url), 'utf8');
-  assert.match(reviews, /ingest: \(\{ content, metadata \}\) => ingestStatute\(\{ supabase, voyageKey: deps\.voyageKey, userId: ctx\.userId, content, metadata, log \}\)/);
-  assert.doesNotMatch(reviews, /lookUpLaw: null/);
   const runs = readFileSync(new URL('../connector/reviewRuns.js', import.meta.url), 'utf8');
   assert.doesNotMatch(runs, /lookUpLaw: null,/);
   // The edge function still demands a signed-in person: who can add a law from the Hub is unchanged.

@@ -1,11 +1,12 @@
-// The connector's tools: what a lawyer's claude.ai can look up in the Hub,
-// and (slice 2) file into a project. Each tool answers with text the lawyer
-// can read, with the same [Source n] labels the Hub's assistant uses
-// (libraryTools.js: createSourceRegistry, sourceText), and never more than
-// MAX_RESULT_CHARS. The built-in eight are read-only; a module's tool that
-// saves says so with `write: true` and its own `annotations` (app.js WRITE),
-// is registered only for a sign-in that carries hub:write, and does its
-// writing through `deps.writes` (connector/projectWrites.js).
+// The connector's tools: what a lawyer's claude.ai can look up in the Hub.
+// Each tool answers with text the lawyer can read, with the same [Source n]
+// labels the Hub's assistant uses (libraryTools.js: createSourceRegistry,
+// sourceText), and never more than MAX_RESULT_CHARS. Every tool is
+// read-only: since 2 Dec 2026 the connector is a source of the firm's
+// material (rules, standards, precedents, law, project context) for
+// Claude's own work in the chat, and nothing here saves, files, reviews or
+// changes anything in the Hub (the owner's decision; the write tools are in
+// git history before that date).
 //
 // The library tools are the assistant's own (searchLaw, readActSection,
 // searchPrecedentsTool, searchProject, all through retrieve.js), imported
@@ -23,18 +24,15 @@
 // order) adds its own, in the same shape, and gets the same readers and
 // helpers through its `deps` (connector/tools/README.md). connector.js
 // loads the directory once at startup and hands the modules in; a test
-// passes the one module it is about. Every result, built in or loaded,
-// carries an "Open in Hub:" line for the project, version or passage it
-// mentions (hubLinks.js), so the lawyer can open it where it lives.
+// passes the one module it is about. Results carry ids (projectId,
+// versionId) for the next call and no addresses: the lawyer works in the
+// chat, not back in the Hub.
 
 import { readdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { searchLaw, readActSection, searchPrecedentsTool, searchProject, createSourceRegistry, sourceText } from "../libraryTools.js";
 import { extractForIndex } from "../indexing/extract.js";
-import { DEFAULT_HUB_URL, hubBase, hubLink, openInHub } from "./hubLinks.js";
-import { createProjectWrites } from "./projectWrites.js";
-import { READ_ONLY_REFUSAL, WRITE_SCOPE, hasScope } from "./oauth.js";
 
 export const MAX_RESULT_CHARS = 30_000;
 export const MAX_READ_CHARS = 20_000;
@@ -66,40 +64,13 @@ export const BUILT_IN_TOOL_NAMES = Object.freeze(["search_law_library", "read_ac
 export const MODULE_TOOL_NAMES = Object.freeze([
   "list_acts", "get_act_outline", // acts.js
   "get_clause_examples", // clauses.js
-  "get_document_checks", "compare_document_versions", // documentInsight.js
   "open_standard_for_filling", // fillStandard.js
-  "fill_standard_to_project", // fillStandardWrite.js (writes)
   "get_firm_rules", // firmRules.js
-  "set_project_instructions", "label_version", "rename_document", "set_document_status", "create_document_record", "reindex_document", // housekeeping.js (writes)
-  "show_document_paragraphs", "apply_tracked_changes", "make_clean_copy", // markup.js (the last two write)
   "list_precedents", "find_precedent_clauses", "read_precedent", // precedents.js
-  "get_project_overview", "find_document_by_title", // projects.js
-  "start_review", "get_review", "apply_review_to_version", // reviews.js (the first and last write)
-  "save_note_to_project", "save_draft_to_project", // saves.js (writes)
-  "search_everything", // searchEverything.js
+  "get_project_overview", // projects.js
   "list_skills", "read_skill", // skills.js
   "list_document_types", "read_standard", "get_drafting_decisions", // standards.js
-  "check_text", "compare_text_with_version", // textChecks.js
-  "upload_file_to_project", "get_upload", // uploads.js (the first writes)
-  // changesPanel.js adds list_changes and decide_changes only when the MCP
-  // Apps trial is on (CONNECTOR_APPS=on); they are pinned in apps.js
-  // APP_TOOL_NAMES, not here, so the list with the switch off is unchanged.
-]);
-/**
- * The tools that save or change something (slices 2 to 5), in registration
- * order. Each is `write: true` with `annotations: WRITE` in its module, is
- * listed only for a sign-in that carries hub:write, and records every call
- * in connector_actions. Pinned here, as MODULE_TOOL_NAMES is, so a read
- * tool that starts claiming to write, or a write tool that stops, fails a
- * test.
- */
-export const WRITE_TOOL_NAMES = Object.freeze([
-  "fill_standard_to_project", // fillStandardWrite.js
-  "set_project_instructions", "label_version", "rename_document", "set_document_status", "create_document_record", "reindex_document", // housekeeping.js
-  "apply_tracked_changes", "make_clean_copy", // markup.js
-  "start_review", "apply_review_to_version", // reviews.js
-  "save_note_to_project", "save_draft_to_project", // saves.js
-  "upload_file_to_project", // uploads.js
+  "check_text", // textChecks.js
 ]);
 /** Every tool the connector offers, in registration order. */
 export const ALL_TOOL_NAMES = Object.freeze([...BUILT_IN_TOOL_NAMES, ...MODULE_TOOL_NAMES]);
@@ -125,19 +96,15 @@ export const isOpen = (status) => String(status ?? "").trim().toLowerCase().repl
 
 /**
  * Passages as the assistant shows them: one [Source n] each, numbered from
- * 1 in this result. A statute passage carries its official link; a project
- * passage (one with a document_version_id) and a precedent passage carry
- * the Hub page to open it on.
+ * 1 in this result. A statute passage carries its official link.
  */
-export function showPassages(passages, scope, heading, { hubUrl = DEFAULT_HUB_URL } = {}) {
+export function showPassages(passages, scope, heading) {
   if (!passages?.length) return null;
   const registry = createSourceRegistry();
   const parts = passages.map((p) => {
     const { entry, fresh } = registry.register({ ...p, scope });
     const lines = [sourceText(entry, p.text, { fresh })];
     if (entry.url) lines.push(`Link: ${entry.url}`);
-    if (p.document_version_id) lines.push(openInHub("version", p.document_version_id, hubUrl));
-    else if (scope === "precedent") lines.push(openInHub("precedents", null, hubUrl));
     return lines.join("\n");
   });
   return `${heading} ${EVIDENCE}:\n\n${parts.join("\n\n---\n\n")}`;
@@ -174,10 +141,9 @@ function toolsOfModule(entry, deps) {
     if (typeof t.description !== "string" || !t.description.trim()) throw new Error(`connector/tools/${file}: ${t.name} needs a description.`);
     if (!t.inputSchema || typeof t.inputSchema !== "object") throw new Error(`connector/tools/${file}: ${t.name} needs an inputSchema (an object of zod fields, {} for none).`);
     if (typeof t.run !== "function") throw new Error(`connector/tools/${file}: ${t.name} needs a run(input, ctx) function.`);
-    if (t.write !== undefined && typeof t.write !== "boolean") throw new Error(`connector/tools/${file}: ${t.name}'s write flag must be true or false.`);
-    if (t.annotations !== undefined && (!t.annotations || typeof t.annotations !== "object")) throw new Error(`connector/tools/${file}: ${t.name}'s annotations must be an object (app.js READ_ONLY or WRITE).`);
-    if (t.write === true && t.annotations?.readOnlyHint !== false) throw new Error(`connector/tools/${file}: ${t.name} writes, so its annotations must say readOnlyHint: false (app.js WRITE).`);
-    if (t.write !== true && t.annotations && t.annotations.readOnlyHint !== true) throw new Error(`connector/tools/${file}: ${t.name} is not marked write: true, so its annotations must stay read-only.`);
+    if (t.write === true) throw new Error(`connector/tools/${file}: ${t.name} is marked write: true, and this connector only reads (since 2 Dec 2026).`);
+    if (t.annotations !== undefined && (!t.annotations || typeof t.annotations !== "object")) throw new Error(`connector/tools/${file}: ${t.name}'s annotations must be an object (app.js READ_ONLY).`);
+    if (t.annotations && t.annotations.readOnlyHint !== true) throw new Error(`connector/tools/${file}: ${t.name}'s annotations must stay read-only.`);
   }
   return made;
 }
@@ -216,25 +182,17 @@ export function stitchPassages(rows) {
  * @param {object} deps.supabase   service-role client
  * @param {string} deps.voyageKey
  * @param {Function} deps.anthropicJson   the quick model call retrieve.js rewrites queries with (may be null)
- * @param {string} [deps.anthropicKey]     the AI key the Hub's review runs with (start_review, reviews.js); null when unset
+ * @param {string} [deps.anthropicKey]     the AI key, for a module that rewrites a question; null when unset
  * @param {object} [deps.library]  the four library readers (tests stub them)
  * @param {Function} [deps.readFile]  (bytes, fileName) -> { blocks: [{ text }] } (tests stub it)
  * @param {Function} [deps.log]
- * @param {string} [deps.hubUrl]   the site's address for "Open in Hub" lines (CONNECTOR_HUB_URL)
  * @param {Array} [deps.modules]   from loadToolModules(): [{ file, tools }], or bare default exports
- * @param {object} [deps.writes]   { saveVersion, recordAction, checkCaps } (projectWrites.js; tests pass stubs)
- * @param {object} [deps.uploads] the one-time upload addresses (connector/uploads.js createUploads; the same instance app.js serves), for upload_file_to_project
- * @param {boolean} [deps.apps]    the MCP Apps trial (CONNECTOR_APPS=on, connector/apps.js): the changes panel's tools are added
- * @returns {Array<{ name, title, description, inputSchema, run: (input, ctx) => Promise<string>, write?: boolean, annotations?: object }>}
+ * @returns {Array<{ name, title, description, inputSchema, run: (input, ctx) => Promise<string>, annotations?: object }>}
  */
-export function createHubTools({ supabase, voyageKey, anthropicJson = null, anthropicKey = null, library = defaultLibrary, readFile = extractForIndex, log = () => {}, now = () => Date.now(), hubUrl = DEFAULT_HUB_URL, modules = [], writes = null, apps = false, uploads = null }) {
+export function createHubTools({ supabase, voyageKey, anthropicJson = null, anthropicKey = null, library = defaultLibrary, readFile = extractForIndex, log = () => {}, now = () => Date.now(), modules = [] }) {
   const lib = { ...defaultLibrary, ...library };
   const textCache = new Map();
-  const site = hubBase(hubUrl);
-  const projectWrites = writes ?? createProjectWrites({ supabase, hubUrl: site, now: () => new Date(now()), log });
-  const link = (kind, id) => hubLink(kind, id, site);
-  const open = (kind, id) => openInHub(kind, id, site);
-  const passagesText = (passages, scope, heading) => showPassages(passages, scope, heading, { hubUrl: site });
+  const passagesText = (passages, scope, heading) => showPassages(passages, scope, heading);
 
   const matterById = async (id) => {
     const { data, error } = await supabase.from("matters").select("id, name, status, sector, matter_type, client:clients(name)").eq("id", id).maybeSingle();
@@ -384,7 +342,7 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
         if (!shown.length) return input.includeClosed ? "There are no projects on the Hub." : "There are no open projects on the Hub. Call again with includeClosed: true for closed ones.";
         const lines = shown.map((m) => {
           const bits = [starred.has(m.id) ? "starred" : null, m.client?.name, m.sector, m.matter_type, m.status && !isOpen(m.status) ? "closed" : null].filter(Boolean);
-          return `- ${m.name}${bits.length ? ` — ${bits.join("; ")}` : ""}${m.opened_date ? `; opened ${when(m.opened_date)}` : ""}\n  projectId: ${m.id}\n  ${open("project", m.id)}`;
+          return `- ${m.name}${bits.length ? ` — ${bits.join("; ")}` : ""}${m.opened_date ? `; opened ${when(m.opened_date)}` : ""}\n  projectId: ${m.id}`;
         });
         const hidden = all.length - shown.length;
         return `${shown.length} ${input.includeClosed ? "" : "open "}project${shown.length === 1 ? "" : "s"} on the Hub${hidden ? ` (${hidden} closed not shown; includeClosed: true lists them)` : ""}:\n\n${lines.join("\n")}`;
@@ -414,11 +372,11 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
           if (!versions.length) return `${head}\n  no versions saved`;
           const lines = versions.map((v, i) => {
             const flags = [...new Set([i === 0 ? "current" : null, v.is_ai_generated ? "AI draft" : null, v.label ? v.label : null, v.indexing_status === "indexed" ? "searchable" : v.indexing_status === "failed" ? "could not be read" : v.indexing_status === "pending" ? "being read" : null].filter(Boolean))];
-            return `  v${v.version_number}${v.file_name ? ` ${v.file_name}` : ""}, saved ${when(v.created_at)}${flags.length ? ` [${flags.join(", ")}]` : ""}\n    versionId: ${v.id}\n    ${open("version", v.id)}`;
+            return `  v${v.version_number}${v.file_name ? ` ${v.file_name}` : ""}, saved ${when(v.created_at)}${flags.length ? ` [${flags.join(", ")}]` : ""}\n    versionId: ${v.id}`;
           });
           return `${head}\n${lines.join("\n")}`;
         });
-        return `${docs.length} document${docs.length === 1 ? "" : "s"} on ${matter.name} (${open("project", matter.id)}):\n\n${blocks.join("\n")}`;
+        return `${docs.length} document${docs.length === 1 ? "" : "s"} on ${matter.name} (projectId ${matter.id}):\n\n${blocks.join("\n")}`;
       },
     },
     {
@@ -453,7 +411,7 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
         const { text, source } = await textOf(v);
         if (from >= text.length) return `${versionName(v)} is ${text.length.toLocaleString("en")} characters long; there is nothing at ${from.toLocaleString("en")}.`;
         const end = Math.min(text.length, from + chars);
-        const head = `${versionName(v)}, project ${v.matter_document.matter.name} — characters ${(from + 1).toLocaleString("en")}–${end.toLocaleString("en")} of ${text.length.toLocaleString("en")} (${source}${v.is_ai_generated ? "; an AI draft" : ""}).\n${open("version", v.id)}`;
+        const head = `${versionName(v)}, project ${v.matter_document.matter.name} — characters ${(from + 1).toLocaleString("en")}–${end.toLocaleString("en")} of ${text.length.toLocaleString("en")} (${source}${v.is_ai_generated ? "; an AI draft" : ""}).`;
         const tail = end < text.length ? `[The document continues: call read_document again with from: ${end}.]` : "[End of document.]";
         return `${head}\n\n${text.slice(from, end)}\n\n${tail}`;
       },
@@ -461,7 +419,7 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
     {
       name: "get_document_summary",
       title: "Summary of a document version",
-      description: "The Hub's index card for one version of a project document (what it is, parties, key dates, defined terms, clause outline, statutes mentioned), the proof check's counts and first findings (blanks, undefined terms, broken cross-references, number/word mismatches, numbering gaps), and what changed from the version before it. For every finding use get_document_checks; to compare any two versions use compare_document_versions.",
+      description: "The Hub's index card for one version of a project document (what it is, parties, key dates, defined terms, clause outline, statutes mentioned), the proof check's counts and first findings (blanks, undefined terms, broken cross-references, number/word mismatches, numbering gaps), and what changed from the version before it.",
       inputSchema: {
         versionId: z.string().describe("The document version's id, from list_project_documents."),
       },
@@ -469,7 +427,6 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
         const v = await needVersion(input, "id, version_number, file_name, storage_path, is_ai_generated, created_at, indexing_status, indexing_error, page_count, card, proof_check, changes_from_previous, compared_with_version_id, uploaded_by");
         const out = [];
         out.push(`${versionName(v)} — project ${v.matter_document.matter.name}${v.matter_document.document_type?.name ? `, type ${v.matter_document.document_type.name}` : ""}; saved ${when(v.created_at)}${v.is_ai_generated ? "; an AI draft" : ""}${v.page_count ? `; ${v.page_count} pages` : ""}.`);
-        out.push(open("version", v.id));
         if (v.indexing_status === "failed") out.push(`The Hub could not read this file${v.indexing_error ? `: ${v.indexing_error}` : "."}`);
         else if (v.indexing_status !== "indexed") out.push("The Hub has not finished reading this file yet, so the card and checks below may be missing.");
 
@@ -508,7 +465,7 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
           if (items.length) {
             out.push(`First ${items.length}:`);
             for (const it of items) out.push(`  - [${it.category ?? "finding"}] ${it.where ? `${it.where}: ` : ""}${short(it.text, 160)}${it.note ? ` — ${short(it.note, 160)}` : ""}`);
-            if ((pc.items?.length ?? 0) > items.length) out.push(`  … and ${pc.items.length - items.length} more: get_document_checks lists every finding.`);
+            if ((pc.items?.length ?? 0) > items.length) out.push(`  … and ${pc.items.length - items.length} more.`);
           }
         }
 
@@ -537,7 +494,7 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
                 const after = short(it.after, 200);
                 out.push(`  - ${it.where ? `${it.where}: ` : ""}${it.kind}${it.nature ? ` (${String(it.nature).replace(/_/g, " ")})` : ""}${before ? `\n      before: ${before}` : ""}${after ? `\n      after:  ${after}` : ""}`);
               }
-              if ((ch.shown ?? 0) > items.length) out.push(`  … and ${ch.shown - items.length} more: compare_document_versions lists every change (and any pair of versions).`);
+              if ((ch.shown ?? 0) > items.length) out.push(`  … and ${ch.shown - items.length} more.`);
             }
           }
         }
@@ -550,11 +507,8 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
   // function gets the readers and the helpers above; a name used twice is
   // a mistake two builders made at once, and stops the process at startup.
   const deps = {
-    supabase, voyageKey, anthropicJson, anthropicKey: anthropicKey || null, library: lib, readFile, log, now, hubUrl: site,
-    helpers: { matterById, needProject, versionById, needVersion, versionName, passagesOf, textOf, textOfBytes, link, open, showPassages: passagesText },
-    writes: projectWrites,
-    uploads,
-    apps: apps === true,
+    supabase, voyageKey, anthropicJson, anthropicKey: anthropicKey || null, library: lib, readFile, log, now,
+    helpers: { matterById, needProject, versionById, needVersion, versionName, passagesOf, textOf, textOfBytes, showPassages: passagesText },
   };
   const seen = new Set(tools.map((t) => t.name));
   for (const m of modules) {
@@ -566,23 +520,16 @@ export function createHubTools({ supabase, voyageKey, anthropicJson = null, anth
     }
   }
 
-  // Every tool answers text under the cap, and logs who asked for what. A
-  // write tool run for a sign-in without hub:write is refused here too
-  // (app.js does not register it for such a sign-in; this is the floor).
+  // Every tool answers text under the cap, and logs who asked for what.
   return tools.map((t) => ({
     ...t,
     async run(input, ctx = {}) {
       const started = now();
       const args = input && typeof input === "object" ? input : {};
       try {
-        if (t.write === true && !hasScope(ctx.scope, WRITE_SCOPE)) throw new Error(READ_ONLY_REFUSAL);
-        // A tool with a panel (the MCP Apps trial) answers { text,
-        // structuredContent }; the text is clipped as every other result is.
-        const out = await t.run.call(t, args, ctx);
-        const structured = out && typeof out === "object" && typeof out.text === "string";
-        const text = clipText(structured ? out.text : out);
-        log(`${t.name} for ${ctx.userId ?? "?"}: ${text.length} chars${structured && out.structuredContent ? " and a panel" : ""} in ${now() - started} ms`);
-        return structured ? { text, structuredContent: out.structuredContent ?? null } : text;
+        const text = clipText(await t.run.call(t, args, ctx));
+        log(`${t.name} for ${ctx.userId ?? "?"}: ${text.length} chars in ${now() - started} ms`);
+        return text;
       } catch (err) {
         log(`${t.name} for ${ctx.userId ?? "?"} failed: ${err?.message ?? err}`);
         throw err;

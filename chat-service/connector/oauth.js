@@ -17,17 +17,15 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 // The two permissions a sign-in can carry. hub:read: search and read.
-// hub:write: save new versions into projects (slice 2 of the connector
-// plan; every write tool asks first in claude.ai and is recorded, nothing
-// deletes). A token issued before hub:write existed carries hub:read only
-// and sees the read tools until the lawyer reconnects.
+// hub:write once let a tool save into projects (Oct–Nov 2026). Since
+// 2 Dec 2026 the connector only reads; the scope is still recognised so a
+// token or client registered with it keeps working, but it grants nothing
+// and a new sign-in asks for hub:read alone.
 export const KNOWN_SCOPES = Object.freeze(["hub:read", "hub:write"]);
 export const READ_SCOPE = KNOWN_SCOPES[0];
 export const WRITE_SCOPE = KNOWN_SCOPES[1];
-/** What a sign-in grants when the client asks for nothing in particular: both. */
-export const DEFAULT_SCOPE = KNOWN_SCOPES.join(" ");
-/** What a sign-in without hub:write is told when it calls a write tool. */
-export const READ_ONLY_REFUSAL = "This sign-in is read-only: to save into projects, reconnect the AKLA Hub connector in claude.ai (Customize > Connectors) and sign in again.";
+/** What a sign-in grants when the client asks for nothing in particular. */
+export const DEFAULT_SCOPE = READ_SCOPE;
 export const ACCESS_TTL_S = 60 * 60;
 export const REFRESH_TTL_S = 30 * 24 * 60 * 60;
 export const CODE_TTL_S = 5 * 60;
@@ -329,8 +327,7 @@ export async function exchangeToken(store, params, { now = () => new Date(), cli
       await killFamily(row.family_id);
       throw new OAuthError("invalid_grant", "Your Hub account is no longer an approved firm member. Ask an administrator.");
     }
-    // A refresh keeps the scope the sign-in granted: a token from before
-    // hub:write existed stays read-only until the lawyer reconnects.
+    // A refresh keeps the scope the sign-in granted.
     const pair = { client, userId: row.user_id, scope: row.scope ?? READ_SCOPE, familyId: row.family_id };
     const won = await store.rotateToken(hash, at);
     if (won) return mintPair(store, pair, now);

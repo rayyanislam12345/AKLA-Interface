@@ -317,10 +317,7 @@ test('every Word fill path runs the gate before it stores, and the untrue "expor
   const review = server.indexOf('async function writeReviewChanges(');
   const reviewGate = server.indexOf('checkFormat(out.bytes, bytes, { base: head.data?.fileName, subject: "the version it was made from" })', review);
   assert.ok(review > 0 && reviewGate > review && server.indexOf('if (format?.refused) return { headMoved: false, formatRefused: true', reviewGate) < server.indexOf('.upload(storagePath, out.bytes', reviewGate), 'review: gate, refusal, then upload');
-  // The connector: the gate before saveVersion, with the lines its ops target.
-  const connector = readFileSync(new URL('../connector/tools/fillStandardWrite.js', import.meta.url), 'utf8');
-  assert.ok(connector.indexOf('checkFormat(fileBytes, standard.bytes') > 0 && connector.indexOf('checkFormat(fileBytes, standard.bytes') < connector.indexOf('writes.saveVersion('));
-  assert.ok(connector.includes('variableParagraphs: variableLinesFor(aligned, inspection.byRef)'));
+  // The connector fills nothing since 2 Dec 2026 (it only reads), so there is no fill path there to gate.
   // deploy.sh ships the module in all three lists (scp, mv, chown).
   const deploy = readFileSync(new URL('../deploy.sh', import.meta.url), 'utf8');
   assert.equal(deploy.match(/formatFingerprint\.js/g)?.length, 3);

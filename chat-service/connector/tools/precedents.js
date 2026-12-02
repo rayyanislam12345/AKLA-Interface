@@ -27,7 +27,6 @@ import { z } from "zod";
 import { searchPrecedents, EMBED_BATCH } from "../../precedentSearch.js";
 import { createSourceRegistry, sourceText } from "../../libraryTools.js";
 import { clauseOf } from "../../retrieve.js";
-import { openInHub } from "../hubLinks.js";
 import { str, when, MAX_READ_CHARS, DEFAULT_READ_CHARS } from "../tools.js";
 
 export const SEARCH_DEADLINE_MS = 12_000;
@@ -86,10 +85,9 @@ export function stitchChunks(rows) {
  * A test may also pass `library: { searchPrecedents }` through the deps.
  */
 export function createPrecedentTools(deps, options = {}) {
-  const { supabase, voyageKey, anthropicJson = null, now = () => Date.now(), hubUrl } = deps;
+  const { supabase, voyageKey, anthropicJson = null, now = () => Date.now() } = deps;
   const search = options.search ?? deps.library?.searchPrecedents ?? searchPrecedents;
   const deadlineMs = options.deadlineMs ?? SEARCH_DEADLINE_MS;
-  const open = deps.helpers?.open ?? ((kind, id) => openInHub(kind, id, hubUrl));
   const textCache = new Map();
 
   const typeNames = async () => {
@@ -150,7 +148,7 @@ export function createPrecedentTools(deps, options = {}) {
   function showClauses(result, type) {
     const registry = createSourceRegistry();
     const n = result.results.length;
-    const head = `${n} precedent${n === 1 ? "" : "s"} with clauses on “${result.query}”${type ? ` among ${type.name} precedents` : ""} ${EVIDENCE}; read one whole with read_precedent and its storagePath:\n${open("precedents")}`;
+    const head = `${n} precedent${n === 1 ? "" : "s"} with clauses on “${result.query}”${type ? ` among ${type.name} precedents` : ""} ${EVIDENCE}; read one whole with read_precedent and its storagePath:`;
     const blocks = [];
     let used = head.length;
     for (const f of result.results) {
@@ -196,7 +194,7 @@ export function createPrecedentTools(deps, options = {}) {
           lines.push(`- ${r.filename ?? "Untitled"}${r.chunk_count ? ` (${r.chunk_count} stored passage${Number(r.chunk_count) === 1 ? "" : "s"})` : ""}${r.created_at ? `, added ${when(r.created_at)}` : ""}\n  storagePath: ${r.storage_path}`);
         }
         const types = new Set(rows.map((r) => r.document_type_name ?? ""));
-        const head = `${flat.length} precedent${flat.length === 1 ? "" : "s"} in the firm's precedent library${type ? ` of type ${type.name}` : ` across ${types.size} document type${types.size === 1 ? "" : "s"}`}${pages > 1 ? ` (page ${page} of ${pages})` : ""}:\n${open("precedents")}`;
+        const head = `${flat.length} precedent${flat.length === 1 ? "" : "s"} in the firm's precedent library${type ? ` of type ${type.name}` : ` across ${types.size} document type${types.size === 1 ? "" : "s"}`}${pages > 1 ? ` (page ${page} of ${pages})` : ""}:`;
         const tail = page < pages ? `[The list continues: call list_precedents again with page: ${page + 1}.]` : "[End of the list.]";
         return `${head}\n\n${lines.join("\n")}\n\n${tail}`;
       },
@@ -249,7 +247,7 @@ export function createPrecedentTools(deps, options = {}) {
         const { text, filename } = await textOf(storagePath);
         if (from >= text.length) return `${filename} is ${text.length.toLocaleString("en")} characters long; there is nothing at ${from.toLocaleString("en")}.`;
         const end = Math.min(text.length, from + chars);
-        const head = `${filename}, from the firm's precedent library — characters ${(from + 1).toLocaleString("en")}–${end.toLocaleString("en")} of ${text.length.toLocaleString("en")} (from the stored passages).\nstoragePath: ${storagePath}\n${open("precedents")}`;
+        const head = `${filename}, from the firm's precedent library — characters ${(from + 1).toLocaleString("en")}–${end.toLocaleString("en")} of ${text.length.toLocaleString("en")} (from the stored passages).\nstoragePath: ${storagePath}`;
         const tail = end < text.length ? `[The precedent continues: call read_precedent again with from: ${end}.]` : "[End of the precedent.]";
         return `${head}\n\n${text.slice(from, end)}\n\n${tail}`;
       },

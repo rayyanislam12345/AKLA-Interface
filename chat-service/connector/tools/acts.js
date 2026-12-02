@@ -5,7 +5,7 @@
 // search does (libraryTools.js: listActs, resolveAct, actText), so a name
 // said loosely ("companies act 2017", "CPC") lands on the library's entry,
 // and the Act's text comes from the same hour-long cache the searches share.
-// Neither touches a project or a document, so there is no "Open in Hub"
+// Neither touches a project or a document
 // line; the outline carries the Act's official link where the library has
 // one, as a statute passage does.
 

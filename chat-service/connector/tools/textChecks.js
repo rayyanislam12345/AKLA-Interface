@@ -1,18 +1,11 @@
-// check_text and compare_text_with_version: the Hub's proof check on text
-// claude.ai has written, and a clause-by-clause comparison of that text
-// against a stored version, so the associate sees the blanks and the
-// changes before anything is filed. Neither calls a model and neither
-// writes.
+// check_text: the Hub's proof check on text claude.ai has written, so the
+// associate sees the blanks and the slips before the draft goes anywhere.
+// It calls no model and writes nothing.
 //
 // The text is read the way the index worker reads a saved Markdown file
 // (readForCompare on the bytes as draft.md: paragraphs, clause labels, "#"
 // headings), so what check_text finds is what the Hub will store for the
-// version once the text is saved as .md, and the comparison sees the same
-// clauses the worker will. The version's file is read the way
-// documentInsight.js reads one (its extension rule, the matter-documents
-// bucket, the two-minute deadline), and both results are printed and paged
-// exactly as get_document_checks and compare_document_versions print
-// theirs.
+// version if the text were saved as .md.
 //
 // The connector keeps nothing of the text between calls: a later page is
 // asked for with `from` and the same text again. The version's reading is
@@ -28,8 +21,34 @@ import { short, uuid } from "../tools.js";
 import { runProofCheck, runWordingCheck, wordingSummary } from "../../proofCheck.js";
 import { FAMILY_KEYS, styleSheetKeyFor } from "../../styleSheets/index.js";
 import { COMPARABLE_EXTENSIONS, compareVersions, readForCompare } from "../../versionCompare.js";
+
+// Shared with the Hub's stored checks (documentInsight.js at the service
+// root prints the same categories): the names of the proof check's
+// categories, how long a result is kept, and a page of findings.
+// A page of findings stops here, well under the wrapper's cap, so the
+// "continue at" line is never the part that gets cut.
+export const PAGE_CHARS = 24_000;
+export const RESULT_CACHE_MS = 20 * 60 * 1000;
+export const BUSY = "Another document is being read on the Hub's connector; one on-demand read runs at a time, and each can take up to two minutes. Try again in a moment.";
+export const CATEGORY_NAMES = { placeholders: "blanks and placeholders", undefined_terms: "terms used but not defined", unused_definitions: "definitions never used", broken_references: "cross-references to nothing", number_words: "numbers whose words and figures disagree", numbering: "gaps in numbering" };
+/**
+ * Items from `from` on, printed one by one until the page is full:
+ * { lines, end } where `end` is the index to continue at (items.length when
+ * these were the last).
+ */
+export function pageOf(items, from, printOne) {
+  const lines = [];
+  let size = 0;
+  let i = from;
+  for (; i < items.length; i++) {
+    const text = printOne(items[i], i + 1);
+    if (lines.length && size + text.length > PAGE_CHARS) break;
+    lines.push(text);
+    size += text.length + 1;
+  }
+  return { lines, end: i };
+}
 import { ON_DEMAND_READ_MS, TOO_LONG_MESSAGE, deadlineStop } from "../../documentInsight.js";
-import { BUSY, CATEGORY_NAMES, RESULT_CACHE_MS, pageOf } from "./documentInsight.js";
 
 /** The most text one call reads (the plan's cap). */
 export const MAX_TEXT_CHARS = 300_000;
@@ -86,7 +105,7 @@ export async function readText(text) {
 }
 
 export default ({ supabase, log, now, helpers }) => {
-  const { needVersion, versionName, open } = helpers;
+  const { needVersion, versionName } = helpers;
   const readings = new Map();
 
   /** The reading of the version kept under its id, or undefined. */
@@ -120,7 +139,7 @@ export default ({ supabase, log, now, helpers }) => {
     } catch (err) {
       if (err?.tooLong) throw new Error(TOO_LONG_MESSAGE);
       if (err?.plain || err?.permanent || err?.unsupported) throw new Error(err.message);
-      log(`compare_text_with_version: reading v${v.version_number} (${v.id}) failed: ${err?.message ?? err}`);
+      log(`check_text: reading v${v.version_number} (${v.id}) failed: ${err?.message ?? err}`);
       throw new Error("The file could not be read.");
     } finally {
       reading = false;
@@ -134,7 +153,7 @@ export default ({ supabase, log, now, helpers }) => {
     {
       name: "check_text",
       title: "Proof-check a draft before it is saved",
-      description: "The Hub's proof check, run on text you have written or are about to file (plain text or Markdown): every blank and placeholder ([●], [insert …], TBD), term used but not defined, definition never used, cross-reference to a clause or schedule that does not exist, number whose words and figures disagree, and gap in clause numbering, each with the clause it sits in. No model is involved, nothing is saved and nothing in the Hub changes. Use it on a draft or a redraft before filing it with save_note_to_project or save_draft_to_project, and fix what it finds first; it is the same check the Hub stores for a saved version (get_document_checks), so a draft that is clean here is clean there. With documentTypeId (or a styleSheet by name) it also checks the wording against the firm's style sheet for that kind of document — defined terms bold in brackets without quotation marks, numbers and money in words and figures, dates, [●], cross-references with their headings, British spelling, phrasing the firm does not use — and lists those findings after the proof check's; they never stop a filing. Returns the counts by category, then the findings numbered from 1, in pages: start at from: 0 and send the same text (and the same documentTypeId) again with the from the reply gives. Text up to 300,000 characters a call.",
+      description: "The Hub's proof check, run on text you have written (plain text or Markdown): every blank and placeholder ([●], [insert …], TBD), term used but not defined, definition never used, cross-reference to a clause or schedule that does not exist, number whose words and figures disagree, and gap in clause numbering, each with the clause it sits in. No model is involved, nothing is saved and nothing in the Hub changes. Use it on a draft or a redraft before handing it over, and fix what it finds first; it is the same check the Hub runs on every saved version, so a draft that is clean here is clean there. With documentTypeId (or a styleSheet by name) it also checks the wording against the firm's style sheet for that kind of document — defined terms bold in brackets without quotation marks, numbers and money in words and figures, dates, [●], cross-references with their headings, British spelling, phrasing the firm does not use — and lists those findings after the proof check's; they never stop a filing. Returns the counts by category, then the findings numbered from 1, in pages: start at from: 0 and send the same text (and the same documentTypeId) again with the from the reply gives. Text up to 300,000 characters a call.",
       inputSchema: {
         // No .max here: the SDK would refuse the call with a validation dump before run(); readText refuses over-long text with the plain sentence instead.
         text: z.string().describe(`The draft to check: plain text or Markdown, exactly as it would be saved. Up to ${MAX_TEXT_CHARS.toLocaleString("en")} characters.`),
@@ -181,45 +200,6 @@ export default ({ supabase, log, now, helpers }) => {
         if (from >= items.length) return `${out[0]}\nThere are ${plural(items.length, "finding")}; there is nothing at from: ${from}.`;
         const page = pageOf(items, from, (it, n) => `  ${n}. [${it.category ?? "finding"}${it.severity ? `, ${it.severity}` : ""}] ${it.where ? `${it.where}: ` : ""}${short(it.text, ITEM_CHARS)}${it.note ? ` — ${short(it.note, ITEM_CHARS)}` : ""}`);
         out.push("", `Findings ${from + 1}–${page.end} of ${items.length}:`, ...page.lines, "", continueLine("check_text", "the same text", page.end, items.length, "findings"));
-        return out.join("\n");
-      },
-    },
-    {
-      name: "compare_text_with_version",
-      title: "What a redraft changes against a stored version",
-      description: "A clause-by-clause comparison of text you have written (a redraft, plain text or Markdown) against one stored version of a project document: each change with the clause it is in, what it is (changed, added, removed, moved), its nature (wording; numbers, dates or names; definitions; a clause added or removed; a schedule; renumbering) and the text before (the stored version) and after (your text). No model is involved, nothing is saved and nothing in the Hub changes. Use it to show a lawyer exactly what a redraft alters before it is filed as the next version, or to confirm that a redraft changed only what was asked; to compare two stored versions use compare_document_versions instead. Formatting-only changes are counted but not listed unless includeFormatting is true. Returns the counts, then the changes numbered from 1, in pages: start at from: 0 and send the same versionId and text again with the from the reply gives. The version's file is read now unless it was read a moment ago, which can take up to two minutes for a scan (one such read at a time). Text up to 300,000 characters a call.",
-      inputSchema: {
-        versionId: z.string().describe("The stored version's id, from list_project_documents: the text is compared against it."),
-        text: z.string().describe(`Your text: the redraft, plain text or Markdown, exactly as it would be saved. Up to ${MAX_TEXT_CHARS.toLocaleString("en")} characters.`),
-        from: z.number().int().min(0).optional().describe("The index of the first change to show, from the previous reply. Default 0."),
-        includeFormatting: z.boolean().optional().describe("Also list formatting-only changes. Default false."),
-      },
-      annotations: READ_ONLY,
-      async run(input) {
-        const v = await needVersion(input, VERSION_COLUMNS);
-        const mine = await readText(input.text);
-        const theirs = await readVersion(v);
-        const ch = compareVersions(theirs, mine);
-        const head = `Changes from ${versionName(v)}, project ${v.matter_document.matter.name}${v.is_ai_generated ? " (an AI draft)" : ""}, to the text given (${chars(input.text)}): compared now, without a model; nothing was saved.`;
-        const out = [head, `${open("version", v.id)} (v${v.version_number})`, ""];
-        if (ch.unrelated) { out.push(`The text given does not look like a version of ${versionName(v)} (similarity ${ch.similarity ?? "?"}), so there is no clause-by-clause comparison to read.`); return out.join("\n"); }
-        if (ch.identical) { out.push(`No change in the text: the text given reads the same as ${versionName(v)}.`); return out.join("\n"); }
-        const c = ch.counts ?? {};
-        out.push(`${c.changed ?? 0} changed, ${c.added ?? 0} added, ${c.removed ?? 0} removed, ${c.moved ?? 0} moved; ${ch.shown ?? 0} shown, ${ch.hidden ?? 0} formatting-only ${input.includeFormatting ? "listed too" : "hidden (includeFormatting: true lists them)"}.`);
-        const natures = Object.entries(ch.natures ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`);
-        if (natures.length) out.push(`By nature: ${natures.join("; ")}.`);
-        for (const n of ch.notes ?? []) out.push(n);
-        if (ch.omitted > 0) out.push(`Not listed: ${ch.omitted} more changes beyond the ${ch.items.length} the comparison keeps.`);
-        const items = (Array.isArray(ch.items) ? ch.items : []).filter((it) => input.includeFormatting || it.nature !== "formatting_only");
-        if (!items.length) return out.join("\n");
-        const start = startAt(input);
-        if (start >= items.length) return `${head}\nThere are ${plural(items.length, "change")}; there is nothing at from: ${start}.`;
-        const page = pageOf(items, start, (it, n) => {
-          const before = short(it.before, SIDE_CHARS);
-          const after = short(it.after, SIDE_CHARS);
-          return `  ${n}. ${it.where ? `${it.where}: ` : ""}${it.kind}${it.nature ? ` (${String(it.nature).replace(/_/g, " ")})` : ""}${it.noise ? ` [${it.noise}]` : ""}${before ? `\n     before: ${before}` : ""}${after ? `\n     after:  ${after}` : ""}`;
-        });
-        out.push("", `Changes ${start + 1}–${page.end} of ${items.length}:`, ...page.lines, "", continueLine("compare_text_with_version", "the same versionId and text", page.end, items.length, "changes"));
         return out.join("\n");
       },
     },

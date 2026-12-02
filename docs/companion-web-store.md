@@ -1,5 +1,7 @@
 # Publishing the Hub companion on the Chrome Web Store
 
+> **Retired 2 Dec 2026.** The connector stopped linking documents back to the Hub, so the companion is not being developed or promoted; the 0.6.x listing stays as it is. Kept for the record.
+
 The companion (`hub-companion/`) is published **unlisted** on the Chrome Web
 Store: only people with the link can find it, and Chrome updates every
 installed copy on its own within a few hours of a new version going live.

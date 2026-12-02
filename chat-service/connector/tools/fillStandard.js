@@ -7,7 +7,7 @@
 // the fill as operations against those numbers. The reply carries the Hub's
 // own fill instructions (firmRules.js FILL_INSTRUCTIONS, the words server.js
 // prompts with), the ops protocol (docxAgent.js OPS_PROTOCOL) and a sha256
-// of the file, "templateHash", which fill_standard_to_project (slice 3.2,
+// of the file, "templateHash", which names the stored file (once the fill tool,
 // its own module) must echo: a standard replaced between the open and the
 // fill has a different hash and the fill is refused.
 //
@@ -42,7 +42,6 @@ import { FILL_INSTRUCTIONS, FILL_DIRECT_NOTE } from "../../firmRules.js";
 import { packOf, packPromptBlock, packMap, withPackColumns, PACK_COLUMNS } from "../../draftingPacks.js";
 import { withDraftingColumns, DRAFTING_COLUMNS, draftingOf, draftingPromptText } from "../../draftChecks.js";
 import { MAX_RESULT_CHARS, str, uuid, when } from "../tools.js";
-import { openStandard } from "./standards.js";
 
 export const BUCKET = "precedent-library";
 /** How long a standard's bytes and listing are kept, per storage path. */
@@ -63,17 +62,16 @@ const NOTES_PART = /^word\/(footnotes|endnotes)\.xml$/;
 const RANGE_RE = /^\s*¶?\s*(\d{1,7})\s*(?:[-–—]\s*¶?\s*(\d{1,7}))?\s*$/;
 
 /** What claude.ai must do with the listing instead of the Hub chat's fenced block. */
-export const CONNECTOR_FILL_NOTE = `IN CLAUDE.AI: do not end your reply with the fenced block. The order is: read the project's documents (search_project_documents, read_document) and, when this type has a drafting questionnaire, call get_drafting_decisions and ask the lawyer each decision in prose, one at a time, waiting for the answer; only then call fill_standard_to_project with the operations as its "ops" argument (op, p, expected, text, why), the project, a title and this reply's templateHash. The sentence "Do not stop to ask the lawyer before filling in" in the fill instructions is about the fill call itself, once the decisions are answered and the project's documents are read; it does not cover the drafting decisions. The {"read": …} protocol is not available here: a paragraph behind a "… not shown …" line (each names the ¶ numbers it hides) is read by calling open_standard_for_filling with paragraphs set to a range such as "100-140" (at most ${MAX_RANGE} at a time); from pages this listing only and never reaches a hidden paragraph. Only a paragraph you have seen with its ¶ number can take an operation, and expected must be its exact text. Only "replace" and "comment" fill a standard; use insert_after and delete only where the standard's own wording calls for a block to be added or removed (a bracketed alternative to drop, an optional block to keep or remove), reading the paragraphs first. At most 300 changes a call; file the rest as the next version of the same document. If the Hub says the standard was replaced (a different templateHash), open it again and redo the fill against the new listing.`;
+export const CONNECTOR_FILL_NOTE = `IN CLAUDE.AI: do not end your reply with the fenced block, and do not try to file anything: this connector only reads. The order is: read the project's documents (search_project_documents, read_document) and, when this type has a drafting questionnaire, call get_drafting_decisions and ask the lawyer each decision in prose, one at a time, waiting for the answer; then write the filled document yourself in the chat, paragraph by paragraph as the standard reads, each blank replaced with the deal's fact or left as [●] where the lawyer gave none, the standard's own words otherwise kept, as a Word file when the lawyer wants one. The {"read": …} protocol is not available here: a paragraph behind a "… not shown …" line (each names the ¶ numbers it hides) is read by calling open_standard_for_filling again with paragraphs: "from-to".`;
 
-/** Where the firm's own clauses come from, and the new-clause and wording comments the fill earns. */
-export const CLAUSE_EXAMPLES_NOTE = `THE FIRM'S OWN CLAUSES: before writing a clause (a section of a body, or a new clause), call get_clause_examples with this documentTypeId and the clause's heading, follow the firm's wording, and tell the lawyer which precedent you followed. When the fill is filed, a heading that is not on the clause list above gets the AKLA comment "New clause — not in the firm's precedents: …" if you did not give it one, every wording point in what you wrote (not the standard's own words) becomes an AKLA comment, and a part the list marks "always" that the draft lacks stops the filing until the lawyer confirms it may be left out.`;
+/** Where the firm's own clauses come from. */
+export const CLAUSE_EXAMPLES_NOTE = `THE FIRM'S OWN CLAUSES: before writing a clause (a section of a body, or a new clause), call get_clause_examples with this documentTypeId and the clause's heading, follow the firm's wording, and tell the lawyer which precedent you followed. Mark a heading that is not on the clause list above with the comment "New clause — not in the firm's precedents: …", and tell the lawyer about any part the list marks "always" that the draft leaves out.`;
 
 /**
  * What claude.ai is told on top of CONNECTOR_FILL_NOTE when the standard is
- * one of the firm's packs (draftingPacks.js): the four block operations go
- * through fill_standard_to_project too.
+ * one of the firm's packs (draftingPacks.js).
  */
-export const CONNECTOR_PACK_NOTE = `IN CLAUDE.AI, FOR THIS PACK: fill_standard_to_project also takes "write", "repeat_block", "add_row" and "remove_block", in the shape the protocol above shows (after, from, to, table, like_row, blocks, cells), each with "expected" the exact text of the paragraph it is checked against (after for write, from for repeat_block and remove_block, like_row for add_row). The note above's "Only replace and comment fill a standard" does not apply to a pack. Send the fills, the body and the removals in one call.`;
+export const CONNECTOR_PACK_NOTE = `IN CLAUDE.AI, FOR THIS PACK: write the whole document in the chat in the pack's shape: its fixed parts filled, its body written in the pack's paragraph or clause kinds as the instructions below describe them, repeated blocks repeated once per item and blocks that do not apply left out. The note above's "Only replace and comment fill a standard" does not apply to a pack.`;
 
 export const isWordFile = (row) => /\.docx$/i.test(row?.storage_path ?? "");
 
@@ -285,14 +283,14 @@ export function pageOfListing(listing, from, budget) {
 
 const n = (v) => Number(v).toLocaleString("en");
 
-export default ({ supabase, hubUrl, now }) => {
+export default ({ supabase, now }) => {
   const loader = createStandardLoader({ supabase, now });
 
   return [
     {
       name: "open_standard_for_filling",
       title: "Open a firm standard for filling",
-      description: `The firm's Word standard for a document type, opened for a fill: every paragraph with a blank in it ([●], [•], [____], a [bracketed] value), numbered ¶n with its exact text, every heading and the paragraphs around each blank; the rest of the standard as gaps naming the ¶ numbers they hide, any of which paragraphs: "from-to" reads (at most ${MAX_RANGE} at a time) so a change inside a gap can quote the paragraph exactly. With the Hub's fill instructions, the operations protocol, and a templateHash that fill_standard_to_project must echo (a standard replaced in between is refused). When the standard is one of the firm's packs (list_document_types says so), the reply also gives the pack's paragraph kinds and how to write the body or a new clause with them. The standard itself is never changed. Call list_document_types for the id; read_standard reads the whole text, get_drafting_decisions the type's questions. A draft of a type with a standard is made here and filed with fill_standard_to_project, never handed over only as a file in the chat. Long standards come in pages: start at from: 0 (the instructions are on that page) and continue where the reply says.`,
+      description: `The firm's Word standard for a document type, opened for a fill: every paragraph with a blank in it ([●], [•], [____], a [bracketed] value), numbered ¶n with its exact text, every heading and the paragraphs around each blank; the rest of the standard as gaps naming the ¶ numbers they hide, any of which paragraphs: "from-to" reads (at most ${MAX_RANGE} at a time) so a change inside a gap can quote the paragraph exactly. With the Hub's fill instructions, the operations protocol, and a templateHash naming the file as stored. When the standard is one of the firm's packs (list_document_types says so), the reply also gives the pack's paragraph kinds and how to write the body or a new clause with them. The standard itself is never changed. Call list_document_types for the id; read_standard reads the whole text, get_drafting_decisions the type's questions. A draft of a type with a standard starts here and is written in the chat from the standard's own paragraphs. Long standards come in pages: start at from: 0 (the instructions are on that page) and continue where the reply says.`,
       inputSchema: {
         documentTypeId: z.string().describe("The document type's id, from list_document_types."),
         from: z.number().int().min(0).optional().describe("Character offset into the listing to continue from, as the previous page gave it. Default 0, the first page, which carries the instructions."),
@@ -302,8 +300,8 @@ export default ({ supabase, hubUrl, now }) => {
         const id = uuid(input.documentTypeId);
         if (!id) throw new Error("documentTypeId must be a document type id (a UUID). list_document_types gives them.");
         const s = await loader.load(id);
-        if (!s.template) return `${s.type.name} has no standard yet, so there is nothing to fill: draft it from the firm's rules (get_firm_rules) and precedents (search_precedents) instead. list_document_types shows which types have a Word standard.\n${openStandard(s.type.id, hubUrl)}`;
-        if (!s.bytes) return `${s.type.name}'s standard is text only (no Word file), so there is nothing to fill: read_standard gives its text to draft from. list_document_types shows which types have a Word standard.\n${openStandard(s.type.id, hubUrl)}`;
+        if (!s.template) return `${s.type.name} has no standard yet, so there is nothing to fill: draft it from the firm's rules (get_firm_rules) and precedents (search_precedents) instead. list_document_types shows which types have a Word standard.`;
+        if (!s.bytes) return `${s.type.name}'s standard is text only (no Word file), so there is nothing to fill: read_standard gives its text to draft from. list_document_types shows which types have a Word standard.`;
         const { type, template, snapshot, pack, hash, inspection, listing, shown, blanks } = s;
         const total = inspection.paragraphCount;
         const fileName = template.filename ?? template.storage_path;
@@ -316,7 +314,6 @@ export default ({ supabase, hubUrl, now }) => {
           const head = [
             `${type.name}: the firm's Word standard ${fileName} — paragraphs ¶${n(range.from)}–¶${n(range.to)} of ${n(total)}, every one in that range as the standard reads (an empty paragraph has no number).${range.cut ? ` The range was cut to ${MAX_RANGE} paragraphs; ask for the rest next.` : ""}`,
             `templateHash: ${hash}`,
-            openStandard(type.id, hubUrl),
             "The fill instructions and the operations protocol are on the listing's first page (from: 0).",
           ].join("\n");
           const page = rangeListing(inspection, range, Math.max(2_000, MAX_RESULT_CHARS - head.length - PAGE_MARGIN));
@@ -338,7 +335,6 @@ export default ({ supabase, hubUrl, now }) => {
           `${type.name}: the firm's Word standard ${fileName}, as stored ${when(template.updated_at)} — ${n(total)} paragraphs, ${n(blanks.body)} of them with a blank to fill, every one listed with its ¶ number${blanks.notes ? `; ${n(blanks.notes)} more bracketed paragraphs are the firm's drafting notes in the footnotes (listed under their PART line for context, not slots to fill: the lawyer removes them in Word before circulation)` : ""}. ${coverage[0].toUpperCase()}${coverage.slice(1)}.${pack ? ` This standard is the firm's ${pack.mode} pack for ${type.name}: ${pack.mode === "shell" ? "its fixed parts are filled and its body is written in the pack's paragraph kinds" : "its blanks are filled and a new clause is written in the pack's clause kinds"}, as the instructions below say.` : ""}`,
           `templateHash: ${hash}`,
           snapshot ? `Standard snapshot: ${snapshot.id} (filed ${when(snapshot.created_at)}); the Hub keeps this filing of the standard whole even if it is later replaced.` : "Standard snapshot: none recorded for this file.",
-          openStandard(type.id, hubUrl),
         ];
         let firmAt = -1;
         let shortFirm = "";

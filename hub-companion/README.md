@@ -1,5 +1,7 @@
 # AKLA Hub companion
 
+> **Retired 2 Dec 2026.** The claude.ai connector no longer puts "Open in Hub" addresses in its answers (it is a read-only source of the firm's material now), so the companion has nothing to open. The code stays here and in the Web Store listing; nothing new is built on it.
+
 A small Chrome/Edge extension that shows the firm's Hub beside your
 claude.ai chat, the way the Claude desktop app shows it in its own browser
 pane. When Claude answers with a line like

@@ -1,8 +1,9 @@
 // Drafting through the firm's packs (docs/drafting-fidelity-plan-2026-10-19.md,
 // slice 2, the wiring half): draftingPacks.js, the Hub's fill and edit paths
 // in server.js (read as source, as the other server.js tests do), the
-// connector's open_standard_for_filling, fill_standard_to_project,
-// list_document_types, read_standard and save_draft_to_project, and
+// connector's open_standard_for_filling, list_document_types and
+// read_standard (its filling and saving tools went on 2 Dec 2026: the
+// connector only reads, and the draft is written in the chat), and
 // scripts/drafting-packs/upload_packs.mjs. The packs are small synthetic
 // ones built here: a letter-like SHELL pack (Ref, Dated, To, the addressee,
 // Subject, salutation, one example body paragraph and one example (a) limb,
@@ -13,6 +14,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
@@ -24,12 +26,8 @@ import {
   SHELL_PACK_INSTRUCTIONS, FORM_PACK_INSTRUCTIONS, NEW_CLAUSE_COMMENT, PACK_COLUMNS,
 } from '../draftingPacks.js';
 import { createHubTools } from '../connector/tools.js';
-import { DEFAULT_SCOPE } from '../connector/oauth.js';
-import { createProjectWrites } from '../connector/projectWrites.js';
 import fillStandard, { clearStandardCache, CONNECTOR_FILL_NOTE, CONNECTOR_PACK_NOTE } from '../connector/tools/fillStandard.js';
-import { createFillStandardTools, readOps, sha256, FILL_TOOL } from '../connector/tools/fillStandardWrite.js';
 import standards from '../connector/tools/standards.js';
-import { createSaveTools, DRAFT_TOOL } from '../connector/tools/saves.js';
 import { uploadPacks, parseArgs, table, standardFileName, sanitizeStorageFilename, canonical, PROTECTED } from '../../scripts/drafting-packs/upload_packs.mjs';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -42,7 +40,7 @@ const T_ESCROW = '34343434-3434-4343-8343-343434343434';
 const T_CA = '56565656-5656-4565-8565-565656565656';
 const T_MEMO = '78787878-7878-4787-8787-787878787878';
 const CLOCK = Date.parse('2026-10-20T09:00:00Z');
-const HUB = 'https://hub.test';
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const LETTER_PATH = `standards/${T_LETTER}/1-Letter-notice-AKLA-standard.docx`;
 const ESCROW_PATH = `standards/${T_ESCROW}/1-Escrow-agreement-AKLA-standard.docx`;
 const CA_PATH = `standards/${T_CA}/1-CA.docx`;
@@ -260,13 +258,12 @@ const fixtures = () => ({
 });
 const FILES = () => ({ [`precedent-library/${LETTER_PATH}`]: LETTER, [`precedent-library/${ESCROW_PATH}`]: ESCROW });
 
-const ctxOf = () => ({ userId: USER, clientId: 'akh_c_test', scope: DEFAULT_SCOPE, tokenId: 't1', canWrite: true, recheck: async () => ({ userId: USER, scope: DEFAULT_SCOPE, tokenId: 't1' }) });
+const ctxOf = () => ({ userId: USER, clientId: 'akh_c_test', scope: 'hub:read', tokenId: 't1' });
 function connector({ modules, tables = fixtures(), files = FILES() } = {}) {
   clearStandardCache();
   const supabase = fakeSupabase({ tables, files });
   const log = () => {};
-  const writes = createProjectWrites({ supabase, hubUrl: HUB, now: () => new Date(CLOCK), log });
-  const list = createHubTools({ supabase, voyageKey: 'v', library: { searchLaw: async () => [], readActSection: async () => { throw new Error('no'); }, searchPrecedentsTool: async () => [], searchProject: async () => [] }, readFile: async () => ({ blocks: [] }), log, hubUrl: `${HUB}/`, modules, writes, now: () => CLOCK });
+  const list = createHubTools({ supabase, voyageKey: 'v', library: { searchLaw: async () => [], readActSection: async () => { throw new Error('no'); }, searchPrecedentsTool: async () => [], searchProject: async () => [] }, readFile: async () => ({ blocks: [] }), log, modules, now: () => CLOCK });
   const byName = Object.fromEntries(list.map((x) => [x.name, x]));
   return { supabase, tables, run: (name, input) => byName[name].run(input, ctxOf()), byName };
 }
@@ -512,7 +509,9 @@ test('open_standard_for_filling: a shell pack is listed whole, with the shell\'s
   assert.ok(out.includes(packMap(LETTER, LETTER_PACK)), 'which blank is which');
   assert.ok(out.includes(CONNECTOR_PACK_NOTE));
   assert.ok(out.indexOf(packPromptBlock(LETTER_PACK)) < out.indexOf(OPS_PROTOCOL) && out.indexOf(CONNECTOR_FILL_NOTE) < out.indexOf(CONNECTOR_PACK_NOTE), 'beside the protocol, the pack note after the connector note');
-  assert.match(CONNECTOR_PACK_NOTE, /fill_standard_to_project also takes "write", "repeat_block", "add_row" and "remove_block"/);
+  // Since 2 Dec 2026 the pack is written in the chat, not sent to a fill tool.
+  assert.match(CONNECTOR_PACK_NOTE, /write the whole document in the chat in the pack's shape: its fixed parts filled, its body written in the pack's paragraph or clause kinds/);
+  assert.doesNotMatch(CONNECTOR_PACK_NOTE, /fill_standard_to_project/);
   // Every paragraph, the fixed ones without a blank too.
   assert.match(out, /All 11 paragraphs are listed\./);
   assert.match(out, /\n¶\d+ Dear Sir,\n/);
@@ -524,97 +523,19 @@ test('open_standard_for_filling: a shell pack is listed whole, with the shell\'s
   assert.match(form, /This standard is the firm's form pack for Escrow Agreement: its blanks are filled and a new clause is written in the pack's clause kinds/);
 });
 
-test('fill_standard_to_project passes the pack\'s kinds, takes the block operations, and files a shell fill that matches the pack', async () => {
-  // The kinds reach the engine.
-  const seen = [];
-  const stub = async (bytes, ops, byRef, opts) => { seen.push(opts); return applyDocxOps(bytes, ops, byRef, opts); };
-  const c = connector({ modules: [{ file: 'fillStandardWrite.js', tools: (deps) => createFillStandardTools(deps, { apply: stub }) }] });
-  // This small shell has no "For And On Behalf Of" block and writes its Dated line in the Ref line's kind, so the
-  // letter's clause list (skeletons/letters.json) refuses it, naming the ids to confirm; filed once they are confirmed.
-  const input = { documentTypeId: T_LETTER, projectId: P1, title: 'Letter to the PD on the delivery point', templateHash: sha256(LETTER), ops: shellOps() };
-  await assert.rejects(c.run(FILL_TOOL, input), (err) => {
-    assert.match(err.message, /^Not filed: the firm's Letter \/ Notice always has these parts, and this draft does not:\n- The Dated line is missing\.\n- The signature block[^\n]* is missing\.\nNothing was saved\. Add them and send the changes again, or, only once the lawyer confirms the omission, call fill_standard_to_project again with the same changes and confirmedOmissions: \["dated","signature"\]\. The standard is unchanged\.$/);
-    return true;
-  });
-  assert.equal(c.supabase.calls.upload.filter((u) => u.bucket === 'matter-documents').length, 0, 'nothing filed');
-  const out = await c.run(FILL_TOOL, { ...input, confirmedOmissions: ['dated', 'signature'] });
-  assert.match(out, /\nClause list: [^\n]*Left out as confirmed: Dated line and Signature/);
-  assert.equal(seen.length, 2);
-  assert.equal(seen[0].kinds, LETTER_PACK.kinds, 'the pack\'s own kinds list');
-  assert.ok(seen[0].signal instanceof AbortSignal);
-  assert.match(out, /^Drafted "Letter to the PD on the delivery point" from the firm's Letter \/ Notice standard/);
-  assert.match(out, /Changes: 5 of 5 made/);
-  assert.match(out, /Format matches the firm's standard \(Letter - notice \[AKLA standard\]\)\./);
-  const filed = c.supabase.calls.upload.find((u) => u.bucket === 'matter-documents');
-  const texts = textsOf(filed.body);
-  assert.ok(texts.includes('The Company reserves its rights.'));
-  assert.equal(texts.filter((t) => t === '[●]').length, 2, 'the addressee and the signatory stay blank; the body example went');
-  // A standard that is not a pack: no kinds, so a write is refused by the engine.
-  const plain = fixtures();
-  plain.document_type_templates[0] = { ...letterRow, kinds: null, pack_mode: null };
-  const seenPlain = [];
-  const d = connector({ tables: plain, modules: [{ file: 'fillStandardWrite.js', tools: (deps) => createFillStandardTools(deps, { apply: async (b, o, r, opts) => { seenPlain.push(opts); return applyDocxOps(b, o, r, opts); } }) }] });
-  const refused = await d.run(FILL_TOOL, { documentTypeId: T_LETTER, projectId: P1, title: 'Letter', templateHash: sha256(LETTER), ops: shellOps(), confirmedOmissions: ['dated', 'signature', 'body'] });
-  assert.equal(seenPlain[0].kinds, undefined);
-  assert.match(refused, /Could not be made[\s\S]*no kinds of paragraph are listed/);
-});
-
-test('readOps takes the block operations by their own paragraph fields and refuses a malformed one in one sentence', () => {
-  assert.deepEqual(readOps([
-    { op: 'write', after: '9', expected: 'Dear Sir,', blocks: [{ kind: 'body', text: 'Text.' }, { kind: 'fees', rows: [['A', 'B'], ['1', '2']] }], why: ' the  body ' },
-    { op: 'repeat_block', from: 3, to: 5, after: 5, expected: 'To,' },
-    { op: 'add_row', like_row: 12, cells: ['x', 'y'], expected: 'a' },
-    { op: 'add_row', table: 11, like_row: 12, cells: ['x'], expected: 'a' },
-    { op: 'remove_block', from: 7, to: 8, expected: '[●]', p: 99, text: 'ignored' },
-  ]), [
-    { op: 'write', after: 9, blocks: [{ kind: 'body', text: 'Text.' }, { kind: 'fees', rows: [['A', 'B'], ['1', '2']] }], expected: 'Dear Sir,', why: 'the body' },
-    { op: 'repeat_block', from: 3, to: 5, after: 5, expected: 'To,' },
-    { op: 'add_row', like_row: 12, cells: ['x', 'y'], expected: 'a' },
-    { op: 'add_row', like_row: 12, table: 11, cells: ['x'], expected: 'a' },
-    { op: 'remove_block', from: 7, to: 8, expected: '[●]' },
-  ]);
-  assert.throws(() => readOps([{ op: 'write', expected: 'x', blocks: [{ kind: 'body', text: 'y' }] }]), /^Error: Change 1: write needs after, a paragraph's number \(¶n\) from the listing\.$/);
-  assert.throws(() => readOps([{ op: 'write', after: 2, expected: 'x', blocks: [] }]), /Change 1: write needs blocks/);
-  assert.throws(() => readOps([{ op: 'write', after: 2, expected: 'x', blocks: [{ kind: 'body', text: '  ' }] }]), /Change 1, block 1: a "body" block needs text\./);
-  assert.throws(() => readOps([{ op: 'write', after: 2, expected: 'x', blocks: [{ text: 'y' }] }]), /Change 1, block 1: kind must be one of the pack's kinds/);
-  assert.throws(() => readOps([{ op: 'remove_block', from: 2, expected: 'x' }]), /Change 1: remove_block needs to/);
-  assert.throws(() => readOps([{ op: 'remove_block', from: 2, to: 3 }]), /Change 1: expected must be the exact current text of ¶2\./);
-  assert.throws(() => readOps([{ op: 'add_row', like_row: 2, expected: 'x', cells: [] }]), /Change 1: add_row needs cells/);
-});
-
-test('list_document_types and read_standard say which types have a pack and which tools draft from it', async () => {
+test('list_document_types and read_standard say which types have a pack and that a draft starts from open_standard_for_filling', async () => {
   const c = connector({ modules: [standards] });
   const list = await c.run('list_document_types', {});
-  assert.match(list, /4 document types on the Hub: 3 with a standard \(2 of them a firm pack: a draft of that type is written into the firm's own Word file with open_standard_for_filling and fill_standard_to_project\)/);
+  assert.match(list, /4 document types on the Hub: 3 with a standard \(2 of them a firm pack: a draft of that type is written from the firm's own Word file, opened with open_standard_for_filling\)/);
   const block = (name) => list.slice(list.indexOf(`- ${name}`), list.indexOf('\n- ', list.indexOf(`- ${name}`) + 2) >>> 0);
-  assert.match(block('Letter / Notice'), /a firm pack \(shell: the firm's fixed parts and paragraph kinds; the body is written into it\): draft with open_standard_for_filling, then fill_standard_to_project, never save_draft_to_project/);
+  assert.match(block('Letter / Notice'), /a firm pack \(shell: the firm's fixed parts and paragraph kinds; the body is written into it\): draft from open_standard_for_filling$/m);
   assert.match(block('Escrow Agreement'), /a firm pack \(form: the firm's settled text with blanks, and its clause kinds for a new clause\)/);
   assert.doesNotMatch(block('Concession Agreement'), /firm pack/);
   const read = await c.run('read_standard', { documentTypeId: T_LETTER });
-  assert.match(read, /This standard is a firm pack \(shell:[^)]*\): draft with open_standard_for_filling, then fill_standard_to_project, never save_draft_to_project\./);
+  assert.match(read, /This standard is a firm pack \(shell:[^)]*\): draft from open_standard_for_filling\./);
+  assert.doesNotMatch(`${list}\n${read}`, /fill_standard_to_project|save_draft_to_project/, 'no filing tools to name: the connector only reads');
   const ca = await c.run('read_standard', { documentTypeId: T_CA });
   assert.doesNotMatch(ca, /firm pack/);
-});
-
-test('save_draft_to_project answers with one sentence and saves nothing for a document of a pack type; other drafts are rendered as before', async () => {
-  const renders = [];
-  const render = async (args) => { renders.push(args); return { bytes: new Uint8Array([0x50, 0x4b, 3, 4]), warnings: [], check: { status: 'checked', findings: [], sections: 1, comments: 0 } }; };
-  const c = connector({ modules: [{ file: 'saves.js', tools: (deps) => createSaveTools(deps, { render }) }] });
-  const sentence = packRedirectSentence({ id: T_LETTER, name: 'Letter / Notice' });
-  // By the type named, by the title, by a letter's own lines, by the document's own type.
-  assert.equal(await c.run(DRAFT_TOOL, { projectId: P1, title: 'Draft', documentTypeId: T_LETTER, markdown: '# Draft\n\nText.' }), sentence);
-  assert.equal(await c.run(DRAFT_TOOL, { projectId: P1, title: 'Letter to the Project Director', markdown: 'Text.' }), sentence);
-  assert.equal(await c.run(DRAFT_TOOL, { projectId: P1, title: 'Delivery point', markdown: 'Ref: AKLA/1\n\nSubject: Delivery point\n\nDear Sir,\n\nText.' }), sentence);
-  assert.equal(await c.run(DRAFT_TOOL, { projectId: P1, matterDocumentId: D1, expectedVersionId: V1, title: 'Next', markdown: 'Text.' }), sentence, 'the next version of a letter');
-  assert.equal(await c.run(DRAFT_TOOL, { projectId: P1, title: 'Escrow Agreement — KPQC', markdown: '# ESCROW AGREEMENT' }), packRedirectSentence({ id: T_ESCROW, name: 'Escrow Agreement' }));
-  assert.equal(renders.length, 0, 'nothing was rendered');
-  assert.equal(c.supabase.calls.upload.length, 0, 'nothing was uploaded');
-  assert.equal(c.tables.connector_actions.length, 0, 'nothing to record: nothing was attempted');
-  assert.equal(sentence.split('. ').length, 1, 'one sentence');
-  // Notes, and a type with no pack, are saved as before.
-  const notes = await c.run(DRAFT_TOOL, { projectId: P1, title: 'Notes on the Escrow Agreement', markdown: '# Notes on the Escrow Agreement\n\n## What it does\n\nText.' });
-  assert.match(notes, /^Saved "Notes on the Escrow Agreement" as v1/);
-  assert.equal(renders.length, 1);
 });
 
 // ---------------------------------------------------------------------------
