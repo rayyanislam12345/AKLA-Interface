@@ -9,7 +9,8 @@ It is kept apart from the firm's other WhatsApp links on the server (the Filer's
 - **Someone on the list** writes "our comments on the KPT direct agreement". The number replies "Looking through the Data Room…", then sends the list of files found, each with its folder and a line on why it fits. The strong matches (up to three) follow as documents.
 - **Picking from the list:** "2", "send 1 and 3" or "all" sends those files from their last list (up to 12, the whole list). The list is remembered for two hours.
 - **Files that cannot go as documents:** a file over 20 MB, or one that fails to download, is sent as its SharePoint link instead.
-- **Messages it handles specially:** "hi" or "help" gets the instructions. "Thanks" and "ok" get no reply. A voice note or picture gets "type the file you are looking for".
+- **Messages it handles specially:** "hi" or "help" gets the instructions. "Thanks" and "ok" get no reply. A picture or other attachment gets "type the file you are looking for".
+- **Voice notes:** a request can be spoken, in English, Urdu or a mix. The recording is sent to Deepgram (the meeting recorder's transcription service, its key read from `/opt/transcription-relay/.env`), a request with Urdu in it is put into English by the AI model, and the bot replies "I heard: …" before searching so the person sees what was understood. A voice note is only ever a search or a pick from the last list, never an owner's command. Notes over 2 minutes are declined. A stranger's voice note is not fetched. `VOICE_KEYTERMS` (comma separated) adds names to listen for.
 - **Anyone not on the list** gets no reply at all, so a stranger learns nothing.
 
 ## Emails

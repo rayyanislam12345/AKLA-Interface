@@ -20,8 +20,8 @@ ssh -i "$KEY" "$HOST" "test -f /opt/chat-service/sharepointSearch.js && test -f 
 
 echo "Copying the service files…"
 ssh -i "$KEY" "$HOST" "rm -rf /tmp/spwa && mkdir -p /tmp/spwa"
-scp -q -i "$KEY" server.js bot.js people.js watchdog.js package.json env.example "$UNIT" "$HOST:/tmp/spwa/"
-ssh -i "$KEY" "$HOST" "sudo mkdir -p $DEST/state && sudo mv /tmp/spwa/server.js /tmp/spwa/bot.js /tmp/spwa/people.js /tmp/spwa/watchdog.js /tmp/spwa/package.json $DEST/ && sudo chown -R opc:opc $DEST && chmod 700 $DEST/state && (test -f $DEST/.env || install -m 600 /tmp/spwa/env.example $DEST/.env) && sudo install -m 644 -o root -g root /tmp/spwa/$UNIT /etc/systemd/system/$UNIT && sudo restorecon /etc/systemd/system/$UNIT && sudo systemctl daemon-reload && rm -rf /tmp/spwa && echo '  files and unit in place'"
+scp -q -i "$KEY" server.js bot.js people.js watchdog.js voice.js package.json env.example "$UNIT" "$HOST:/tmp/spwa/"
+ssh -i "$KEY" "$HOST" "sudo mkdir -p $DEST/state && sudo mv /tmp/spwa/server.js /tmp/spwa/bot.js /tmp/spwa/people.js /tmp/spwa/watchdog.js /tmp/spwa/voice.js /tmp/spwa/package.json $DEST/ && sudo chown -R opc:opc $DEST && chmod 700 $DEST/state && (test -f $DEST/.env || install -m 600 /tmp/spwa/env.example $DEST/.env) && sudo install -m 644 -o root -g root /tmp/spwa/$UNIT /etc/systemd/system/$UNIT && sudo restorecon /etc/systemd/system/$UNIT && sudo systemctl daemon-reload && rm -rf /tmp/spwa && echo '  files and unit in place'"
 
 echo "Checking dependencies…"
 ssh -i "$KEY" "$HOST" "cd $DEST && PUPPETEER_SKIP_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 npm install --omit=dev --no-audit --no-fund >/dev/null 2>&1 && echo '  dependencies ok'"

@@ -32,6 +32,7 @@ import { findEmails } from "../chat-service/mailSearch.js";
 import { createBot } from "./bot.js";
 import { createPeople, phoneDigits } from "./people.js";
 import { createWatchdog } from "./watchdog.js";
+import { createHearing, recordingFrom } from "./voice.js";
 import { installAnthropicFallback } from "../chat-service/anthropicFallback.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -53,10 +54,10 @@ mkdirSync(STATE_DIR, { recursive: true });
 // file that holds it. Only the AI key, the Hub's database address and key,
 // and the mail settings are read from there, so the two services search the
 // same mailboxes.
-function chatSetting(name) {
+function chatSetting(name, file = process.env.ANTHROPIC_ENV_FILE || "/opt/chat-service/.env") {
   if (process.env[name]) return process.env[name];
   try {
-    const text = readFileSync(process.env.ANTHROPIC_ENV_FILE || "/opt/chat-service/.env", "utf8");
+    const text = readFileSync(file, "utf8");
     const m = new RegExp(`^\\s*${name}\\s*=\\s*(.*?)\\s*$`, "m").exec(text);
     return m ? m[1].replace(/^(['"])(.*)\1$/, "$2") : null;
   } catch {
@@ -66,6 +67,10 @@ function chatSetting(name) {
 const ANTHROPIC_KEY = chatSetting("ANTHROPIC_API_KEY");
 // When the main key has no credit left, the backup key answers instead.
 installAnthropicFallback({ backupKey: chatSetting("ANTHROPIC_API_KEY_BACKUP"), log });
+// Voice notes are heard by the service the meeting recorder uses: its key is
+// read from the recorder's settings unless this service has its own.
+const DEEPGRAM_KEY = chatSetting("DEEPGRAM_API_KEY", process.env.DEEPGRAM_ENV_FILE || "/opt/transcription-relay/.env");
+const VOICE_MODEL = process.env.BOT_VOICE_MODEL || "claude-haiku-4-5-20251001";
 const HUB_URL = chatSetting("SUPABASE_URL")?.replace(/\/$/, "") || null;
 const HUB_KEY = chatSetting("SUPABASE_SERVICE_ROLE_KEY");
 const SHAREPOINT_ENV = sharePointEnv();
@@ -147,7 +152,20 @@ async function phoneOf(message) {
   return null;
 }
 
-const SPOKEN = new Set(["image", "video", "ptt", "audio", "document", "sticker", "location", "vcard"]);
+const VOICE = new Set(["ptt", "audio"]);
+const SPOKEN = new Set(["image", "video", "document", "sticker", "location", "vcard"]);
+
+/** A voice note's recording, fetched through WhatsApp Web itself, or straight from WhatsApp's servers when that fails. */
+async function recordingOf(message) {
+  const current = ready();
+  const mime = String(message.mimetype || "audio/ogg").split(";")[0].trim();
+  try {
+    return recordingFrom(await current.downloadMedia(message.id?._serialized || message.id), mime);
+  } catch (err) {
+    log(`voice note: the first way of fetching it failed (${err?.message ?? err}); trying the second`);
+    return recordingFrom(await current.decryptFile(message), mime);
+  }
+}
 
 async function onMessage(message) {
   try {
@@ -155,7 +173,7 @@ async function onMessage(message) {
     const chatId = String(message.from || "");
     // One-to-one chats only: no groups, status updates, channels or broadcasts.
     if (!/@(c\.us|lid)$/.test(chatId)) return;
-    const kind = message.type === "chat" ? "text" : SPOKEN.has(message.type) ? "other" : null;
+    const kind = message.type === "chat" ? "text" : VOICE.has(message.type) ? "voice" : SPOKEN.has(message.type) ? "other" : null;
     if (!kind) return;
     await bot.handle({
       id: message.id?._serialized || message.id || null,
@@ -164,6 +182,7 @@ async function onMessage(message) {
       name: message.sender?.pushname || message.notifyName || null,
       text: message.body || "",
       kind,
+      ...(kind === "voice" ? { seconds: Number(message.duration) || null, audio: () => recordingOf(message) } : {}),
       at: Number(message.timestamp || message.t || 0) * 1000 || null,
     });
   } catch (err) {
@@ -323,8 +342,16 @@ const audit = (row) => {
 const record = (entry) => {
   appendFile(join(STATE_DIR, "requests.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`).catch((err) => log(`could not write the record: ${err?.message ?? err}`));
 };
+const hear = DEEPGRAM_KEY ? createHearing({
+  deepgramKey: DEEPGRAM_KEY,
+  anthropicJson,
+  model: VOICE_MODEL,
+  keyterms: String(process.env.VOICE_KEYTERMS || "").split(",").map((s) => s.trim()).filter(Boolean),
+  log,
+}) : null;
+if (!hear) log("no transcription key: voice notes are off");
 const bot = createBot({
-  people, sharepoint, wa, log, record, mail, audit,
+  people, sharepoint, wa, log, record, mail, audit, hear,
   findFiles: ({ question, sharepoint: sp, signal }) => findSharePointFiles({ question, sharepoint: sp, anthropicJson, model: MODEL, signal, log }),
   findEmails: mail ? ({ question, signal }) => findEmails({ question, mail, anthropicJson, model: MODEL, signal, log }) : null,
 });

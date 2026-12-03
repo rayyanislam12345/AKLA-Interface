@@ -26,13 +26,15 @@ export const LIMITS = {
   messageChars: 3500,   // this many characters
   rememberMs: 2 * 60 * 60 * 1000,   // how long "send 2" still refers to the last list
   staleMs: 10 * 60 * 1000,          // a message older than this (the service was down) is not answered
+  voiceSeconds: 120,    // a voice note longer than this is not listened to
+  voiceBytes: 8 * 1024 * 1024,      // nor one larger than this
 };
 
 const HELP = `This is AKLA's file finder. Tell me the file you need in plain words, for example:
 
 _our comments on the KPT direct agreement_
 
-I look through the firm's SharePoint Data Room and send you the file here. Scanned PDFs can only be found by their file name.`;
+I look through the firm's SharePoint Data Room and send you the file here. You can also say it in a voice note, in English or Urdu. Scanned PDFs can only be found by their file name.`;
 
 const EMAIL_HELP = `
 
@@ -145,10 +147,11 @@ export function inParts(text, size = LIMITS.messageChars) {
  * @param mail        createMail()'s connection (search, message, attachment); null when email is not set up
  * @param findEmails  ({ question, mail }) => the email search's result (chat-service's findEmails, bound to a model)
  * @param wa          { text(chatId, text), file(chatId, { bytes, name }) }
+ * @param hear        (bytes, mime) => the words of a voice note (voice.js); null when voice notes are not set up
  * @param record      one line per request, for the log of what left SharePoint and Outlook
  * @param audit       one row per email search, email sent and attachment sent, for the Hub's mail lookup log
  */
-export function createBot({ people, sharepoint, findFiles, mail = null, findEmails = null, wa, log = () => {}, record = () => {}, audit = () => {}, now = Date.now, limits = LIMITS }) {
+export function createBot({ people, sharepoint, findFiles, mail = null, findEmails = null, hear = null, wa, log = () => {}, record = () => {}, audit = () => {}, now = Date.now, limits = LIMITS }) {
   const answered = new Set();          // message ids already handled
   const searching = new Set();         // phones with a search running
   const counts = new Map();            // phone -> { day, n }
@@ -447,9 +450,45 @@ export function createBot({ people, sharepoint, findFiles, mail = null, findEmai
     record({ kind: "email-pick", phone: m.phone, name: m.name, question: list.question, ...outcome });
   }
 
+  // ------------------------------------------------------------- voice
+
+  const NOT_HEARD = "I could not make out that voice note. Send it again, or type the file you are looking for.";
+
   /**
-   * One incoming message: { id, chatId, phone, name, text, kind: "text" | "other", at }.
+   * A voice note: its words are heard, said back so the person can see what
+   * was understood, and then treated as a typed request. Never as an owner's
+   * command: a misheard number must not add or remove anyone.
+   */
+  async function voiceNote(m) {
+    if (!hear || !m.audio) return wa.text(m.chatId, "I can only read typed messages. Type the file you are looking for.");
+    if (m.seconds > limits.voiceSeconds) return wa.text(m.chatId, `That voice note is longer than ${Math.round(limits.voiceSeconds / 60)} minutes. Send a shorter one, or type the file you are looking for.`);
+    if (searching.has(m.phone)) return wa.text(m.chatId, "I am still looking for your last request. I will reply as soon as it is done.");
+    let text;
+    try {
+      const { bytes, mime } = await m.audio();
+      if (!bytes?.length) throw new Error("the recording came back empty");
+      if (bytes.length > limits.voiceBytes) return wa.text(m.chatId, "That voice note is too large for me to listen to. Send a shorter one, or type the file you are looking for.");
+      text = String(await hear(bytes, mime) ?? "").replace(/\s+/g, " ").trim().replace(/[.。]+$/, "");
+    } catch (err) {
+      log(`voice note from ${m.phone} failed: ${err?.message ?? err}`);
+      record({ kind: "voice", phone: m.phone, name: m.name, seconds: m.seconds ?? null, error: String(err?.message ?? err).slice(0, 300) });
+      return wa.text(m.chatId, NOT_HEARD);
+    }
+    record({ kind: "voice", phone: m.phone, name: m.name, seconds: m.seconds ?? null, heard: text.slice(0, 600) });
+    if (text.length < 3) return wa.text(m.chatId, NOT_HEARD);
+    await wa.text(m.chatId, `I heard: _${text.slice(0, 600)}_`);
+    if (NOTHING_TO_DO.test(text) || GREETING.test(text)) return;
+    const picks = picksIn(text);
+    if (picks) return sendPicked(m, picks);
+    if (wantsEmail(text)) return searchEmail(m, text.slice(0, 600));
+    return search(m, text.slice(0, 600));
+  }
+
+  /**
+   * One incoming message: { id, chatId, phone, name, text, kind: "text" | "voice" | "other", at }.
    * `phone` is the sender's number in digits (null when WhatsApp did not say).
+   * A voice note also carries `seconds` and `audio()`, which fetches the
+   * recording ({ bytes, mime }) only once the sender is known to be allowed.
    */
   async function handle(m) {
     if (m.id) {
@@ -464,7 +503,8 @@ export function createBot({ people, sharepoint, findFiles, mail = null, findEmai
       return log(`not on the list: ${m.phone ?? `unknown number (${m.chatId})`}${m.name ? ` "${m.name}"` : ""}`);
     }
     const owner = people.isOwner(m.phone);
-    if (m.kind !== "text") return wa.text(m.chatId, "I can only read typed messages. Type the file you are looking for.");
+    if (m.kind === "voice") return voiceNote(m);
+    if (m.kind !== "text") return wa.text(m.chatId, `I can only read typed messages${hear ? " and voice notes" : ""}. Type the file you are looking for.`);
     const text = String(m.text ?? "").replace(/\s+/g, " ").trim();
     if (!text || NOTHING_TO_DO.test(text)) return;
     if (owner) {

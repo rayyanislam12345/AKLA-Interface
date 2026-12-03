@@ -14,7 +14,7 @@ const file = (id, name, extra = {}) => ({ id, driveId: 'd', name, webUrl: `https
 
 // A bot with stand-ins for WhatsApp, SharePoint and the search. `found` is
 // what the search reports: [fileObject, fit, why] rows.
-function setUp({ found = [], note = null, download, findFiles, limits, clock } = {}) {
+function setUp({ found = [], note = null, download, findFiles, limits, clock, hear } = {}) {
   const sent = [];
   const records = [];
   const people = createPeople({ file: join(mkdtempSync(join(tmpdir(), 'finder-test-')), 'people.json'), owners: ['0300 1111111'] });
@@ -23,7 +23,7 @@ function setUp({ found = [], note = null, download, findFiles, limits, clock } =
     download: download ?? (async (f) => new TextEncoder().encode(`bytes of ${f.id}`)),
   };
   const bot = createBot({
-    people, sharepoint, limits: { ...LIMITS, ...limits }, now: clock ?? Date.now,
+    people, sharepoint, limits: { ...LIMITS, ...limits }, now: clock ?? Date.now, hear,
     wa: { text: async (chatId, text) => { sent.push({ chatId, text }); }, file: async (chatId, f) => { sent.push({ chatId, file: f.name, bytes: new TextDecoder().decode(f.bytes) }); } },
     record: (r) => records.push(r),
     findFiles: findFiles ?? (async ({ sharepoint: sp }) => {
@@ -186,7 +186,7 @@ test('no more than three files go unasked, and a result the search never saw is 
   assert.deepEqual(sent.slice(5).map((s) => s.file), ['A.docx', 'B.docx', 'C.docx', 'D.docx']);
 });
 
-test('greetings get the instructions, thanks get nothing, voice notes are declined, a repeat is not answered twice', async () => {
+test('greetings get the instructions, thanks get nothing, pictures are declined, a repeat is not answered twice', async () => {
   const { say, sent, bot } = setUp();
   await say(OWNER, 'Hi');
   assert.match(sent[0].text, /^This is AKLA's file finder\./);
