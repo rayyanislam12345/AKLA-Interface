@@ -12,6 +12,8 @@
 // the process is covered without being changed. Import it first in a
 // service's entry file. Nothing else is retried: a wrong request, a rate
 // limit or an outage is passed back as it is.
+import { readFileSync } from "node:fs";
+
 const HOST = "https://api.anthropic.com/";
 const OUT_OF_CREDIT = /credit balance is too low/i;
 const STAY_MS = 30 * 60 * 1000;
@@ -60,8 +62,19 @@ export function withAnthropicFallback(fetchImpl, { backupKey, log = () => {}, no
   };
 }
 
+/** The backup key: this process's own setting, else the line in the chat service's settings file, the one place the key is kept. */
+export function backupKeyFromSettings(file = process.env.ANTHROPIC_ENV_FILE || "/opt/chat-service/.env") {
+  if (process.env.ANTHROPIC_API_KEY_BACKUP) return process.env.ANTHROPIC_API_KEY_BACKUP;
+  try {
+    const m = /^\s*ANTHROPIC_API_KEY_BACKUP\s*=\s*(.*?)\s*$/m.exec(readFileSync(file, "utf8"));
+    return m ? m[1].replace(/^(['"])(.*)\1$/, "$2") : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Wraps the process's own fetch. Safe to call twice. */
-export function installAnthropicFallback({ backupKey = process.env.ANTHROPIC_API_KEY_BACKUP, log = (line) => console.warn(`[anthropic] ${line}`) } = {}) {
+export function installAnthropicFallback({ backupKey = backupKeyFromSettings(), log = (line) => console.warn(`[anthropic] ${line}`) } = {}) {
   if (!backupKey || globalThis.fetch.__anthropicFallback) return false;
   const wrapped = withAnthropicFallback(globalThis.fetch.bind(globalThis), { backupKey: String(backupKey).trim(), log });
   wrapped.__anthropicFallback = true;
