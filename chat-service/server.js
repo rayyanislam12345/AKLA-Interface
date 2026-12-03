@@ -14,6 +14,7 @@
 // logic line for line. Keep the two in step until the edge function is
 // retired (README: "Cutting over, and cutting back").
 import "dotenv/config";
+import "./anthropicFallbackInstall.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";

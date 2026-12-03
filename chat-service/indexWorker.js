@@ -6,6 +6,7 @@
 // per job. On SIGTERM it finishes the step it is on (an OCR page, an
 // embedding batch), hands the job back with release_index_job, and exits.
 import "dotenv/config";
+import "./anthropicFallbackInstall.js";
 import { hostname } from "node:os";
 import { createClient } from "@supabase/supabase-js";
 import { processJob, plainError } from "./indexing/pipeline.js";

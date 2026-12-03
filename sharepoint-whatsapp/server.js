@@ -32,6 +32,7 @@ import { findEmails } from "../chat-service/mailSearch.js";
 import { createBot } from "./bot.js";
 import { createPeople, phoneDigits } from "./people.js";
 import { createWatchdog } from "./watchdog.js";
+import { installAnthropicFallback } from "../chat-service/anthropicFallback.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.BOT_PORT || "3792", 10);
@@ -63,6 +64,8 @@ function chatSetting(name) {
   }
 }
 const ANTHROPIC_KEY = chatSetting("ANTHROPIC_API_KEY");
+// When the main key has no credit left, the backup key answers instead.
+installAnthropicFallback({ backupKey: chatSetting("ANTHROPIC_API_KEY_BACKUP"), log });
 const HUB_URL = chatSetting("SUPABASE_URL")?.replace(/\/$/, "") || null;
 const HUB_KEY = chatSetting("SUPABASE_SERVICE_ROLE_KEY");
 const SHAREPOINT_ENV = sharePointEnv();

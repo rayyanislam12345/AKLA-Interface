@@ -20,6 +20,7 @@
 // routes). See docs/claude-ai-connector.md.
 
 import "dotenv/config";
+import "../anthropicFallbackInstall.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
